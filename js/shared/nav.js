@@ -10,7 +10,13 @@ const NAV_ITEMS = [
 ];
 
 // The Admin item isn't in the list above, because only admins see it. It is added once the server confirms the role.
-const ADMIN_NAV_ITEM = { label: 'Admin', href: 'admin.html', icon: '🛠️', pages: ['admin.html'] };
+// Every admin page is listed in "pages", so the item stays highlighted anywhere inside the admin area.
+const ADMIN_NAV_ITEM = {
+    label: 'Admin',
+    href: 'admin.html',
+    icon: '🛠️',
+    pages: ['admin.html', 'admin-content.html']
+};
 
 // A page opened at "/" is the home page. This only affects which item is highlighted, so a mismatch is harmless.
 function getCurrentPageName() {
