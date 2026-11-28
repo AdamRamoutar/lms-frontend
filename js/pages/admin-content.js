@@ -5,6 +5,21 @@ const mainArea = document.querySelector('.course-main');
 // The subject's whole structure, loaded once. Choosing a lesson only changes the highlight and the right-hand side.
 let currentTree = null;
 
+const TITLE_MAX_LENGTH = 255;
+
+// The lesson in the editor, as the server last saved it, and whether a save is in progress.
+let savedLesson = null;
+let isSavingLesson = false;
+
+// Asks the open editor whether it has changes that aren't saved yet. Replaced each time an editor opens.
+let editorHasChanges = () => false;
+
+// The address the page is showing, so Back and Forward can be undone if the student decides not to leave.
+let shownAddress = window.location.href;
+
+// Counts lesson loads, so a slow answer for an earlier lesson can't draw over a later one.
+let latestLessonRequest = 0;
+
 // A whole number of at least 1 from the address, or null when it is missing or malformed.
 function readPositiveParam(name) {
     const value = new URLSearchParams(window.location.search).get(name);
@@ -212,23 +227,138 @@ function showSubjectSummary(tree) {
     mainArea.replaceChildren(heading, level, stats, hint);
 }
 
-// A read-only summary. The editor replaces this in the next stage.
-function showLessonSummary({ lesson, topic }) {
-    const heading = document.createElement('h1');
-    heading.textContent = lesson.title;
+// Replaces one lesson's entry in the panel, so a rename or a change of status shows straight away.
+function refreshLessonItem(lesson) {
+    const oldLink = panel.querySelector(`[data-lesson-id="${lesson.id}"]`);
 
-    const status = document.createElement('p');
-    status.append(lesson.is_published ? createBadge('Live', 'badge-live') : createBadge('Draft', 'badge-draft'));
+    if (!oldLink) {
+        return;
+    }
+
+    const newItem = createLessonItem(currentTree, lesson);
+
+    if (oldLink.hasAttribute('aria-current')) {
+        newItem.querySelector('a').setAttribute('aria-current', 'page');
+    }
+
+    oldLink.closest('li').replaceWith(newItem);
+}
+
+// The editor for one lesson. Everything it needs lives inside this function, so each lesson gets a fresh one.
+function showLessonEditor(lesson) {
+    savedLesson = {
+        id: lesson.id,
+        title: lesson.title,
+        notes: lesson.note_content ?? '',
+        isFree: lesson.is_free
+    };
+
+    // ----- The heading, the status and the live notice -----
+
+    const heading = document.createElement('h1');
+    heading.textContent = 'Edit lesson';
+
+    const statusBadge = lesson.is_published ? createBadge('Live', 'badge-live') : createBadge('Draft', 'badge-draft');
+    const unsavedBadge = createBadge('Unsaved changes', 'badge-unsaved');
+    unsavedBadge.hidden = true;
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'lesson-title-row';
+    titleRow.append(heading, statusBadge, unsavedBadge);
+
+    const parts = [titleRow];
+
+    if (lesson.is_published) {
+        const notice = document.createElement('p');
+        notice.className = 'admin-notice';
+        notice.textContent = 'This lesson is live. Students see changes as soon as you save.';
+        parts.push(notice);
+    }
+
+    // ----- The form -----
+
+    const form = document.createElement('form');
+    form.className = 'admin-form';
+    form.noValidate = true;
+
+    const titleField = document.createElement('div');
+    titleField.className = 'form-field';
+
+    const titleLabel = document.createElement('label');
+    titleLabel.htmlFor = 'lesson-title';
+    titleLabel.textContent = 'Title';
+
+    const titleInput = document.createElement('input');
+    titleInput.type = 'text';
+    titleInput.id = 'lesson-title';
+    titleInput.maxLength = TITLE_MAX_LENGTH;
+    titleInput.autocomplete = 'off';
+    titleInput.value = savedLesson.title;
+    titleInput.setAttribute('aria-describedby', 'lesson-title-error');
+
+    const titleCount = document.createElement('small');
+
+    const titleError = document.createElement('p');
+    titleError.className = 'form-message';
+    titleError.id = 'lesson-title-error';
+
+    titleField.append(titleLabel, titleInput, titleCount, titleError);
+
+    const notesField = document.createElement('div');
+    notesField.className = 'form-field';
+
+    const notesLabel = document.createElement('label');
+    notesLabel.htmlFor = 'lesson-notes';
+    notesLabel.textContent = 'Notes';
+
+    const notesInput = document.createElement('textarea');
+    notesInput.id = 'lesson-notes';
+    notesInput.rows = 14;
+    notesInput.value = savedLesson.notes;
+    notesInput.setAttribute('aria-describedby', 'lesson-notes-error');
+
+    const notesHint = document.createElement('small');
+    notesHint.textContent = 'Plain text for now. Maths and formatting come later.';
+
+    const notesError = document.createElement('p');
+    notesError.className = 'form-message';
+    notesError.id = 'lesson-notes-error';
+
+    notesField.append(notesLabel, notesInput, notesHint, notesError);
+
+    const freeLabel = document.createElement('label');
+    freeLabel.className = 'admin-checkbox';
+
+    const freeInput = document.createElement('input');
+    freeInput.type = 'checkbox';
+    freeInput.checked = savedLesson.isFree;
+
+    const freeText = document.createElement('span');
+    freeText.textContent = 'Free preview: anyone can open this lesson without logging in';
+
+    freeLabel.append(freeInput, freeText);
+
+    const saveButton = document.createElement('button');
+    saveButton.type = 'submit';
+    saveButton.textContent = 'Save';
+
+    const saveMessage = document.createElement('p');
+    saveMessage.className = 'form-message';
+    saveMessage.setAttribute('role', 'status');
+
+    form.append(titleField, notesField, freeLabel, saveButton, saveMessage);
+
+    // ----- What is known about the lesson, read-only for now -----
+
+    const lastEditedValue = document.createElement('dd');
+    lastEditedValue.textContent = formatDate(lesson.updated_at);
 
     const facts = document.createElement('dl');
     facts.className = 'admin-facts';
 
     [
-        ['Topic', topic.title],
-        ['Last edited', formatDate(lesson.updated_at)],
-        ['Notes', lesson.has_notes ? 'Yes' : 'No'],
-        ['Videos', String(lesson.video_count)],
-        ['Free preview', lesson.is_free ? 'Yes' : 'No']
+        ['Topic', lesson.topic_title],
+        ['Videos', String(lesson.videos.length)]
     ].forEach(([name, value]) => {
         const term = document.createElement('dt');
         term.textContent = name;
@@ -239,20 +369,270 @@ function showLessonSummary({ lesson, topic }) {
         facts.append(term, description);
     });
 
-    const note = document.createElement('p');
-    note.textContent = 'Editing comes next.';
+    const lastEditedTerm = document.createElement('dt');
+    lastEditedTerm.textContent = 'Last edited';
+    facts.append(lastEditedTerm, lastEditedValue);
 
-    mainArea.replaceChildren(heading, status, facts, note);
+    const note = document.createElement('p');
+    note.className = 'admin-empty';
+    note.textContent = 'Videos, publishing and deleting come in the next stages.';
+
+    // ----- Changes, and what the page says about them -----
+
+    function hasChanges() {
+        return titleInput.value.trim() !== savedLesson.title
+            || notesInput.value !== savedLesson.notes
+            || freeInput.checked !== savedLesson.isFree;
+    }
+
+    function refreshState() {
+        titleCount.textContent = `${titleInput.value.length} / ${TITLE_MAX_LENGTH}`;
+        unsavedBadge.hidden = !hasChanges();
+    }
+
+    function clearMessages() {
+        titleError.textContent = '';
+        notesError.textContent = '';
+        saveMessage.textContent = '';
+        saveMessage.classList.remove('is-success');
+        titleInput.removeAttribute('aria-invalid');
+        notesInput.removeAttribute('aria-invalid');
+    }
+
+    // Nothing can be typed while a save is in progress, so the save can't overwrite what is typed during it.
+    function setBusy(isBusy) {
+        titleInput.readOnly = isBusy;
+        notesInput.readOnly = isBusy;
+        freeInput.disabled = isBusy;
+        saveButton.disabled = isBusy;
+        saveButton.textContent = isBusy ? 'Saving...' : 'Save';
+    }
+
+    // The session ran out while editing. The typing is kept: a login in another tab is shared by this one.
+    function showSessionExpired() {
+        clearToken();
+        saveMessage.textContent = 'Your session has expired. ';
+
+        const link = document.createElement('a');
+        link.href = `login.html?${new URLSearchParams({ next: 'admin.html' })}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Log in in a new tab';
+
+        saveMessage.append(link, ', then press Save again. Your changes are still here.');
+    }
+
+    function explainFailure(status, body) {
+        if (status === 409 && body.code === 'LESSON_WOULD_BE_EMPTY') {
+            notesError.textContent = body.error;
+            notesInput.setAttribute('aria-invalid', 'true');
+            notesInput.focus();
+            return;
+        }
+
+        if (status === 404) {
+            saveMessage.textContent = 'This lesson no longer exists. Reload the page to see the current list.';
+            return;
+        }
+
+        if (status === 403) {
+            saveMessage.textContent = 'You no longer have access to this.';
+            return;
+        }
+
+        if (status === 400 && body.error) {
+            saveMessage.textContent = body.error;
+            return;
+        }
+
+        saveMessage.textContent = 'Sorry, we could not save your changes. Please try again.';
+    }
+
+    // Brings the form and the panel in line with what the server kept.
+    function applySaved(updated) {
+        savedLesson.title = updated.title;
+        savedLesson.notes = updated.note_content ?? '';
+        savedLesson.isFree = updated.is_free;
+
+        // Written back only if different, so a title with extra spaces, or notes of only spaces, show as they were stored.
+        if (titleInput.value !== savedLesson.title) {
+            titleInput.value = savedLesson.title;
+        }
+
+        if (notesInput.value !== savedLesson.notes) {
+            notesInput.value = savedLesson.notes;
+        }
+
+        freeInput.checked = savedLesson.isFree;
+        lastEditedValue.textContent = formatDate(updated.updated_at);
+
+        const found = findLesson(currentTree, savedLesson.id);
+
+        if (found) {
+            found.lesson.title = updated.title;
+            found.lesson.is_free = updated.is_free;
+            found.lesson.has_notes = savedLesson.notes.trim() !== '';
+            found.lesson.updated_at = updated.updated_at;
+            refreshLessonItem(found.lesson);
+        }
+
+        refreshState();
+        saveMessage.textContent = 'Saved.';
+        saveMessage.classList.add('is-success');
+    }
+
+    async function save() {
+        if (isSavingLesson) {
+            return;
+        }
+
+        clearMessages();
+
+        // The page checks first, so an obvious mistake doesn't cost a request. The server checks again.
+        const title = titleInput.value.trim();
+
+        if (title === '') {
+            titleError.textContent = 'Add a title.';
+            titleInput.setAttribute('aria-invalid', 'true');
+            titleInput.focus();
+            return;
+        }
+
+        // Only what changed is sent.
+        const changes = {};
+
+        if (title !== savedLesson.title) {
+            changes.title = title;
+        }
+
+        if (notesInput.value !== savedLesson.notes) {
+            changes.note_content = notesInput.value;
+        }
+
+        if (freeInput.checked !== savedLesson.isFree) {
+            changes.is_free = freeInput.checked;
+        }
+
+        if (Object.keys(changes).length === 0) {
+            saveMessage.textContent = 'No changes to save.';
+            return;
+        }
+
+        isSavingLesson = true;
+        setBusy(true);
+
+        try {
+            const response = await fetch(`${API_URL}/admin/lessons/${savedLesson.id}`, {
+                method: 'PATCH',
+                headers: { ...buildRequestHeaders(), 'Content-Type': 'application/json' },
+                body: JSON.stringify(changes)
+            });
+
+            if (response.status === 401) {
+                showSessionExpired();
+                return;
+            }
+
+            const body = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                explainFailure(response.status, body);
+                return;
+            }
+
+            applySaved(body);
+        }
+        catch (err) {
+            console.error(err);
+            saveMessage.textContent = 'Sorry, we could not save your changes. Please try again.';
+        }
+        finally {
+            isSavingLesson = false;
+
+            if (saveButton.isConnected) {
+                setBusy(false);
+                saveButton.focus();
+            }
+        }
+    }
+
+    form.addEventListener('input', refreshState);
+
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        save();
+    });
+
+    editorHasChanges = hasChanges;
+
+    mainArea.replaceChildren(...parts, form, facts, note);
+    refreshState();
 }
 
-// Highlights the chosen lesson, opens the topic and section it sits in, and shows its summary.
-// Anything the student opened earlier stays open.
+// Loads one lesson in full and opens the editor for it.
+async function openLesson(lessonId) {
+    latestLessonRequest += 1;
+    const request = latestLessonRequest;
+
+    editorHasChanges = () => false;
+
+    const heading = document.createElement('h1');
+    heading.textContent = 'Edit lesson';
+
+    const status = document.createElement('p');
+    status.textContent = 'Loading lesson...';
+
+    mainArea.replaceChildren(heading, status);
+
+    try {
+        const lesson = await fetchAdminJson(`${API_URL}/admin/lessons/${lessonId}`);
+
+        // The student has already chosen something else, so this answer is out of date.
+        if (request !== latestLessonRequest) {
+            return;
+        }
+
+        showLessonEditor(lesson);
+    }
+    catch (err) {
+        if (request !== latestLessonRequest) {
+            return;
+        }
+
+        console.error(err);
+
+        if (err.status === 401) {
+            clearToken();
+            panelContent.replaceChildren();
+            showLoginPrompt(mainArea);
+        }
+        else if (err.status === 403) {
+            panelContent.replaceChildren();
+            showNoAccess(mainArea);
+        }
+        else if (err.status === 404) {
+            showAccessMessage(mainArea, 'Lesson not found', 'This lesson no longer exists. Choose another from the list.');
+        }
+        else {
+            showAccessMessage(mainArea, 'Something went wrong', 'Sorry, we could not load this lesson. Please try again.');
+        }
+    }
+}
+
+// Highlights the chosen lesson, opens the topic and section it sits in, and opens its editor.
+// Anything opened earlier stays open.
 function selectLesson(lessonId) {
+    shownAddress = window.location.href;
+
+    // Any lesson still loading is no longer wanted.
+    latestLessonRequest += 1;
+
     panel.querySelectorAll('[aria-current]').forEach((element) => element.removeAttribute('aria-current'));
 
     const found = lessonId === null ? null : findLesson(currentTree, lessonId);
 
     if (!found) {
+        editorHasChanges = () => false;
         showSubjectSummary(currentTree);
         return;
     }
@@ -267,7 +647,7 @@ function selectLesson(lessonId) {
         details = details.parentElement.closest('details');
     }
 
-    showLessonSummary(found);
+    openLesson(found.lesson.id);
 }
 
 // ---------- Loading ----------
@@ -332,17 +712,39 @@ panel.addEventListener('click', (event) => {
 
     event.preventDefault();
 
-    if (link.href !== window.location.href) {
-        window.history.pushState(null, '', link.href);
+    // Clicking the lesson that is already open changes nothing, so there is nothing to lose.
+    if (link.href === window.location.href) {
+        return;
+    }
+
+    if (editorHasChanges() && !window.confirm('You have unsaved changes. Leave this lesson without saving?')) {
+        return;
+    }
+
+    window.history.pushState(null, '', link.href);
+    selectLesson(readPositiveParam('lesson'));
+});
+
+// Back and Forward change the address without a page load. If there are unsaved changes and the student stays,
+// the address is put back as it was.
+window.addEventListener('popstate', () => {
+    if (!currentTree) {
+        return;
+    }
+
+    if (editorHasChanges() && !window.confirm('You have unsaved changes. Leave this lesson without saving?')) {
+        window.history.pushState(null, '', shownAddress);
+        return;
     }
 
     selectLesson(readPositiveParam('lesson'));
 });
 
-// Back and Forward change the address without a page load, so the page follows them.
-window.addEventListener('popstate', () => {
-    if (currentTree) {
-        selectLesson(readPositiveParam('lesson'));
+// Reloading, closing the tab, or changing subject asks the browser to warn first.
+window.addEventListener('beforeunload', (event) => {
+    if (editorHasChanges()) {
+        event.preventDefault();
+        event.returnValue = '';
     }
 });
 

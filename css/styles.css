@@ -134,7 +134,8 @@ label {
 }
 
 input,
-select {
+select,
+textarea {
     display: block;
     width: 100%;
     padding: var(--space-sm) var(--space-md);
@@ -146,7 +147,8 @@ select {
 }
 
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible {
     border-color: var(--color-primary);
 }
 
@@ -1074,6 +1076,53 @@ main.course {
 
 .admin-facts dd {
     margin: 0;
+}
+
+/* The lesson editor. */
+.admin-form {
+    max-width: 44rem;
+    margin-top: var(--space-lg);
+}
+
+/* The global rule makes submit buttons full width, so this one is sized to its text. */
+.admin-form button[type="submit"] {
+    width: auto;
+    padding: var(--space-sm) var(--space-lg);
+}
+
+.admin-form textarea {
+    min-height: 12rem;
+    resize: vertical;
+}
+
+/* A checkbox next to its text, and not a full-width box like the text inputs. */
+.admin-checkbox {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-md);
+    font-weight: 500;
+}
+
+.admin-checkbox input {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    padding: 0;
+}
+
+/* The reminder that edits to a live lesson reach students at once. */
+.admin-notice {
+    margin: var(--space-md) 0 0;
+    padding: var(--space-sm) var(--space-md);
+    border-radius: var(--radius);
+    background: var(--tone-blue-bg);
+    color: var(--tone-blue-fg);
+}
+
+.badge-unsaved {
+    background: var(--tone-blue-bg);
+    color: var(--tone-blue-fg);
 }
 
 /* ---------- Login and register ---------- */
