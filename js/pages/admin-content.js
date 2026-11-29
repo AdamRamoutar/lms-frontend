@@ -244,6 +244,14 @@ function refreshLessonItem(lesson) {
     oldLink.closest('li').replaceWith(newItem);
 }
 
+// What a lesson needs before students can see it. This mirrors the server's rules, and the server's answer is the one that counts.
+function getPublishChecklist({ title, notes, videoCount }) {
+    return [
+        { label: 'A title', met: title.trim() !== '' },
+        { label: 'Notes or at least one video', met: notes.trim() !== '' || videoCount > 0 }
+    ];
+}
+
 // The editor for one lesson. Everything it needs lives inside this function, so each lesson gets a fresh one.
 function showLessonEditor(lesson) {
     savedLesson = {
@@ -253,12 +261,18 @@ function showLessonEditor(lesson) {
         isFree: lesson.is_free
     };
 
+    // NEW: whether the lesson is live, how many videos it has, and whether a status change is in progress.
+    let isLive = lesson.is_published;
+    const videoCount = lesson.videos.length;
+    let isChangingStatus = false;
+
     // ----- The heading, the status and the live notice -----
 
     const heading = document.createElement('h1');
     heading.textContent = 'Edit lesson';
 
-    const statusBadge = lesson.is_published ? createBadge('Live', 'badge-live') : createBadge('Draft', 'badge-draft');
+    // NEW: the badge is filled in by renderStatus, because it changes when the lesson is published or unpublished.
+    const statusBadge = document.createElement('span');
     const unsavedBadge = createBadge('Unsaved changes', 'badge-unsaved');
     unsavedBadge.hidden = true;
 
@@ -266,14 +280,10 @@ function showLessonEditor(lesson) {
     titleRow.className = 'lesson-title-row';
     titleRow.append(heading, statusBadge, unsavedBadge);
 
-    const parts = [titleRow];
-
-    if (lesson.is_published) {
-        const notice = document.createElement('p');
-        notice.className = 'admin-notice';
-        notice.textContent = 'This lesson is live. Students see changes as soon as you save.';
-        parts.push(notice);
-    }
+    // NEW: always created, and shown only while the lesson is live.
+    const notice = document.createElement('p');
+    notice.className = 'admin-notice';
+    notice.textContent = 'This lesson is live. Students see changes as soon as you save.';
 
     // ----- The form -----
 
@@ -348,6 +358,29 @@ function showLessonEditor(lesson) {
 
     form.append(titleField, notesField, freeLabel, saveButton, saveMessage);
 
+    // ----- NEW: the publishing box -----
+
+    const statusSection = document.createElement('section');
+    statusSection.className = 'admin-status';
+
+    const statusHeading = document.createElement('h2');
+    statusHeading.textContent = 'Publishing';
+
+    const statusText = document.createElement('p');
+
+    const checklist = document.createElement('ul');
+    checklist.className = 'admin-checklist';
+    checklist.setAttribute('role', 'list');
+
+    const statusButton = document.createElement('button');
+    statusButton.type = 'button';
+
+    const statusMessage = document.createElement('p');
+    statusMessage.className = 'form-message';
+    statusMessage.setAttribute('role', 'status');
+
+    statusSection.append(statusHeading, statusText, checklist, statusButton, statusMessage);
+
     // ----- What is known about the lesson, read-only for now -----
 
     const lastEditedValue = document.createElement('dd');
@@ -358,7 +391,7 @@ function showLessonEditor(lesson) {
 
     [
         ['Topic', lesson.topic_title],
-        ['Videos', String(lesson.videos.length)]
+        ['Videos', String(videoCount)]
     ].forEach(([name, value]) => {
         const term = document.createElement('dt');
         term.textContent = name;
@@ -375,7 +408,7 @@ function showLessonEditor(lesson) {
 
     const note = document.createElement('p');
     note.className = 'admin-empty';
-    note.textContent = 'Videos, publishing and deleting come in the next stages.';
+    note.textContent = 'Videos and deleting come in the next stages.';
 
     // ----- Changes, and what the page says about them -----
 
@@ -385,9 +418,45 @@ function showLessonEditor(lesson) {
             || freeInput.checked !== savedLesson.isFree;
     }
 
+    function clearStatusMessage() {
+        statusMessage.textContent = '';
+        statusMessage.classList.remove('is-success');
+    }
+
+    // Everything that depends on the lesson's status and its saved content, drawn in one place.
+    function renderStatus() {
+        const items = getPublishChecklist({ title: savedLesson.title, notes: savedLesson.notes, videoCount });
+
+        // Typed changes aren't part of the saved lesson, so the list says so, in the same place as every other to-do.
+        if (!isLive && hasChanges()) {
+            items.push({ label: 'Save your changes', met: false });
+        }
+
+        statusBadge.className = isLive ? 'badge badge-live' : 'badge badge-draft';
+        statusBadge.textContent = isLive ? 'Live' : 'Draft';
+        notice.hidden = !isLive;
+
+        statusText.textContent = isLive
+            ? 'Live: students can see this lesson.'
+            : 'Draft: only you can see this lesson.';
+
+        checklist.hidden = isLive;
+        checklist.replaceChildren(...items.map((item) => {
+            const entry = document.createElement('li');
+            entry.className = item.met ? 'is-met' : 'is-missing';
+            entry.textContent = `${item.met ? 'Done' : 'To do'}: ${item.label}`;
+            return entry;
+        }));
+
+        statusButton.className = isLive ? 'button button-secondary' : 'button';
+        statusButton.textContent = isChangingStatus ? 'Working...' : (isLive ? 'Unpublish' : 'Publish');
+        statusButton.disabled = isChangingStatus;
+    }
+
     function refreshState() {
         titleCount.textContent = `${titleInput.value.length} / ${TITLE_MAX_LENGTH}`;
         unsavedBadge.hidden = !hasChanges();
+        renderStatus();
     }
 
     function clearMessages() {
@@ -409,9 +478,10 @@ function showLessonEditor(lesson) {
     }
 
     // The session ran out while editing. The typing is kept: a login in another tab is shared by this one.
-    function showSessionExpired() {
+    // NEW: it now writes into whichever message area the action used, and names that action's button.
+    function showSessionExpired(target, buttonName) {
         clearToken();
-        saveMessage.textContent = 'Your session has expired. ';
+        target.textContent = 'Your session has expired. ';
 
         const link = document.createElement('a');
         link.href = `login.html?${new URLSearchParams({ next: 'admin.html' })}`;
@@ -419,7 +489,7 @@ function showLessonEditor(lesson) {
         link.rel = 'noopener noreferrer';
         link.textContent = 'Log in in a new tab';
 
-        saveMessage.append(link, ', then press Save again. Your changes are still here.');
+        target.append(link, `, then press ${buttonName} again. Your changes are still here.`);
     }
 
     function explainFailure(status, body) {
@@ -450,6 +520,7 @@ function showLessonEditor(lesson) {
 
     // Brings the form and the panel in line with what the server kept.
     function applySaved(updated) {
+        clearStatusMessage();
         savedLesson.title = updated.title;
         savedLesson.notes = updated.note_content ?? '';
         savedLesson.isFree = updated.is_free;
@@ -529,7 +600,7 @@ function showLessonEditor(lesson) {
             });
 
             if (response.status === 401) {
-                showSessionExpired();
+                showSessionExpired(saveMessage, 'Save');
                 return;
             }
 
@@ -556,7 +627,114 @@ function showLessonEditor(lesson) {
         }
     }
 
-    form.addEventListener('input', refreshState);
+    // ----- NEW: publishing and unpublishing -----
+
+    function explainStatusFailure(status, body) {
+        if (status === 409 && body.code === 'LESSON_NOT_READY') {
+            const reasons = (body.problems ?? []).map((problem) => problem.message).join(' ');
+            statusMessage.textContent = `This lesson is not ready to publish. ${reasons}`.trim();
+            return;
+        }
+
+        if (status === 404) {
+            statusMessage.textContent = 'This lesson no longer exists. Reload the page to see the current list.';
+            return;
+        }
+
+        if (status === 403) {
+            statusMessage.textContent = 'You no longer have access to this.';
+            return;
+        }
+
+        statusMessage.textContent = 'Sorry, we could not change the status. Please try again.';
+    }
+
+    // Brings the page in line with the status the server now has.
+    function applyStatus(updated) {
+        isLive = updated.is_published;
+        lastEditedValue.textContent = formatDate(updated.updated_at);
+
+        const found = findLesson(currentTree, savedLesson.id);
+
+        if (found) {
+            found.lesson.is_published = updated.is_published;
+            found.lesson.updated_at = updated.updated_at;
+            refreshLessonItem(found.lesson);
+        }
+
+        statusMessage.textContent = isLive
+            ? 'Published. Students can see this lesson now.'
+            : 'Unpublished. Students can no longer see this lesson.';
+        statusMessage.classList.add('is-success');
+    }
+
+    async function changeStatus() {
+        if (isChangingStatus) {
+            return;
+        }
+
+        clearStatusMessage();
+
+        // Before asking the server, the page says what is missing, so an obvious problem doesn't cost a request.
+        // The list above already names it, including unsaved changes.
+        if (!isLive) {
+            const items = getPublishChecklist({ title: savedLesson.title, notes: savedLesson.notes, videoCount });
+
+            if (hasChanges() || !items.every((item) => item.met)) {
+                statusMessage.textContent = 'Finish the list above first.';
+                return;
+            }
+        }
+
+        isChangingStatus = true;
+        renderStatus();
+
+        try {
+            const response = await fetch(`${API_URL}/admin/lessons/${savedLesson.id}/${isLive ? 'unpublish' : 'publish'}`, {
+                method: 'POST',
+                headers: buildRequestHeaders()
+            });
+
+            if (response.status === 401) {
+                showSessionExpired(statusMessage, isLive ? 'Unpublish' : 'Publish');
+                return;
+            }
+
+            const body = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                explainStatusFailure(response.status, body);
+                return;
+            }
+
+            applyStatus(body);
+        }
+        catch (err) {
+            console.error(err);
+            statusMessage.textContent = 'Sorry, we could not change the status. Please try again.';
+        }
+        finally {
+            isChangingStatus = false;
+            renderStatus();
+
+            // A disabled button loses keyboard focus, so it is given back.
+            if (statusButton.isConnected) {
+                statusButton.focus();
+            }
+        }
+    }
+
+    statusButton.addEventListener('click', changeStatus);
+
+    function handleInput() {
+        // What the page said about the last action stops being true as soon as the form changes.
+        saveMessage.textContent = '';
+        saveMessage.classList.remove('is-success');
+        clearStatusMessage();
+        refreshState();
+    }
+
+    form.addEventListener('input', handleInput);
 
     form.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -565,7 +743,7 @@ function showLessonEditor(lesson) {
 
     editorHasChanges = hasChanges;
 
-    mainArea.replaceChildren(...parts, form, facts, note);
+    mainArea.replaceChildren(titleRow, notice, form, statusSection, facts, note);
     refreshState();
 }
 

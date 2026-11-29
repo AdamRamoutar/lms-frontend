@@ -1125,6 +1125,51 @@ main.course {
     color: var(--tone-blue-fg);
 }
 
+/* The publishing box under the editor. */
+.admin-status {
+    max-width: 44rem;
+    margin-top: var(--space-lg);
+    padding-top: var(--space-md);
+    border-top: 1px solid var(--color-border);
+}
+
+.admin-status h2 {
+    margin: 0 0 var(--space-xs);
+    font-size: 1.25rem;
+}
+
+.admin-status p {
+    margin: 0 0 var(--space-sm);
+}
+
+.admin-checklist {
+    margin: var(--space-sm) 0;
+    padding: 0;
+    list-style: none;
+}
+
+.admin-checklist li {
+    padding: var(--space-xs) 0;
+}
+
+.admin-checklist .is-met {
+    color: var(--color-success);
+}
+
+.admin-checklist .is-missing {
+    color: var(--color-text-muted);
+}
+
+.admin-status .button {
+    margin-top: var(--space-sm);
+}
+
+/* The message under the button only takes room when it has something to say. */
+.admin-status .form-message {
+    min-height: 0;
+    margin: var(--space-sm) 0 0;
+}
+
 /* ---------- Login and register ---------- */
 
 /* The base rule for main limits its width. A class is more specific than an element name, so this page opts out. */
