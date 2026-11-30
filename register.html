@@ -47,7 +47,7 @@
                     <!-- the script writes error and success messages here -->
                     <p class="form-message" role="alert"></p>
 
-                    <button type="submit" class="btn">Create account</button>
+                    <button type="submit">Create account</button>
                 </form>
 
                 <p class="login-link">
@@ -57,7 +57,7 @@
         </section>
     </main>
 
-    <!-- config.js first (API_URL), then this page's script. No auth.js, because registering saves no token. -->
+    <!-- config.js first (API_URL), then auth.js (token helpers), then header.js then this page's script -->
 
     <script src="js/shared/config.js"></script>
     <script src="js/shared/auth.js"></script>

@@ -41,9 +41,7 @@ function setUpDrawer() {
         toggle.setAttribute('aria-expanded', String(open));
 
         behindDrawer.forEach((element) => {
-            element.inert = behindDrawer.forEach((element) => {
-                element.inert = open;
-            });;
+            element.inert = open;
         });
     }
 

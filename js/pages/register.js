@@ -18,9 +18,9 @@ function buildLoginUrl() {
     return `login.html?${new URLSearchParams({ next })}`;
 }
 
-function showMessage(text, isSucess = false) {
+function showMessage(text, isSuccess = false) {
     message.textContent = text;
-    message.classList.toggle('is-sucess', isSucess)
+    message.classList.toggle('is-success', isSuccess);
 }
 
 loginLink.href = buildLoginUrl();

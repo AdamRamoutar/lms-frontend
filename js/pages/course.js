@@ -163,11 +163,13 @@ function showOverview(outline) {
     const topics = getAllTopics(outline);
     const lessonCount = topics.reduce((total, topic) => total + topic.lesson_count, 0);
 
+    const moduleWord = getLevelDetails(outline.level_name).moduleLabel.toLowerCase();
+
     const stats = document.createElement('ul');
     stats.className = 'course-stats';
 
     [
-        `${outline.modules.length} ${outline.modules.length === 1 ? 'module' : 'modules'}`,
+        `${outline.modules.length} ${moduleWord}${outline.modules.length === 1 ? '' : 's'}`,
         `${topics.length} ${topics.length === 1 ? 'topic' : 'topics'}`,
         `${lessonCount} ${lessonCount === 1 ? 'lesson' : 'lessons'}`
     ].forEach((text) => {
