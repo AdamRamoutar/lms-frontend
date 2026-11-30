@@ -1170,6 +1170,185 @@ main.course {
     margin: var(--space-sm) 0 0;
 }
 
+/* The video list in the lesson editor. */
+.admin-videos {
+    max-width: 44rem;
+    margin-top: var(--space-lg);
+    padding-top: var(--space-md);
+    border-top: 1px solid var(--color-border);
+}
+
+.admin-videos h2 {
+    margin: 0 0 var(--space-xs);
+    font-size: 1.25rem;
+}
+
+.admin-videos h3 {
+    margin: var(--space-md) 0 var(--space-sm);
+    font-size: 1rem;
+}
+
+.admin-video-list {
+    margin: var(--space-sm) 0;
+    padding: 0;
+    list-style: none;
+}
+
+.admin-video {
+    margin-bottom: var(--space-sm);
+    padding: var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+}
+
+.admin-video-name {
+    margin: 0 0 var(--space-sm);
+    font-weight: 600;
+}
+
+.admin-video input,
+.admin-video-add input {
+    margin-bottom: var(--space-sm);
+}
+
+.admin-video-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+.admin-videos .form-message {
+    min-height: 0;
+    margin: var(--space-sm) 0 0;
+}
+
+/* The global rule makes submit buttons full width, so these are sized to their text. */
+.admin-videos button[type="submit"] {
+    width: auto;
+    padding: var(--space-xs) var(--space-md);
+    font-size: 0.875rem;
+}
+
+.button-small {
+    padding: var(--space-xs) var(--space-md);
+    font-size: 0.875rem;
+}
+
+.button-danger {
+    color: var(--color-danger);
+}
+
+.admin-video .button:disabled {
+    cursor: not-allowed;
+}
+
+/* Messages that float over the page, so they can be seen without scrolling. */
+.toast-region {
+    position: fixed;
+    top: var(--space-md);
+    left: 50%;
+    z-index: 50;
+    display: grid;
+    gap: var(--space-sm);
+    width: min(32rem, calc(100vw - 2 * var(--space-md)));
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.toast {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-md);
+    padding: var(--space-sm) var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+    pointer-events: auto;
+    animation: toast-in 0.2s ease;
+}
+
+.toast-success {
+    border-left: 4px solid var(--color-success);
+}
+
+.toast-error {
+    border-left: 4px solid var(--color-danger);
+}
+
+.toast-close {
+    flex: none;
+    padding: 0 var(--space-xs);
+    border: none;
+    background: transparent;
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+@keyframes toast-in {
+    from {
+        opacity: 0;
+        transform: translateY(-0.5rem);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* Whatever caused an error is outlined in red. */
+.admin-video.has-error {
+    border-color: var(--color-danger);
+}
+
+input[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+    border-color: var(--color-danger);
+}
+
+/* In the publishing list, after a failed attempt, what is still missing stands out. */
+.admin-checklist.is-attempted .is-missing {
+    color: var(--color-danger);
+    font-weight: 600;
+}
+
+/* A video that has just moved, or just been added, flashes so the change is easy to see. */
+.admin-video.is-flash {
+    animation: row-flash 1.4s ease;
+}
+
+@keyframes row-flash {
+    0%,
+    35% {
+        border-color: var(--color-primary);
+        background: var(--tone-blue-bg);
+    }
+
+    100% {
+        border-color: var(--color-border);
+        background: var(--color-surface);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toast {
+        animation: none;
+    }
+
+    /* No fading: the highlight simply stays for a moment. */
+    .admin-video.is-flash {
+        animation: none;
+        border-color: var(--color-primary);
+        background: var(--tone-blue-bg);
+    }
+}
+
 /* ---------- Login and register ---------- */
 
 /* The base rule for main limits its width. A class is more specific than an element name, so this page opts out. */
