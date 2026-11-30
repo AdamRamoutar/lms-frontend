@@ -1,11 +1,17 @@
+// ---------- Page elements, and what the page remembers ----------
+
 const panel = document.querySelector('.course-panel');
 const panelContent = document.querySelector('.course-panel-content');
 const mainArea = document.querySelector('.course-main');
 
-// The subject's whole structure, loaded once. Choosing a lesson only changes the highlight and the right-hand side.
-let currentTree = null;
+// The page puts its own content back after Back and Forward, so the browser must not move the scroll position by itself.
+// Otherwise cancelling "leave without saving" would still jump the page to where the earlier entry was scrolled.
+history.scrollRestoration = 'manual';
 
 const TITLE_MAX_LENGTH = 255;
+
+// The subject's whole structure, loaded once. Choosing a lesson only changes the highlight and the right-hand side.
+let currentTree = null;
 
 // The lesson in the editor, as the server last saved it, and whether a save is in progress.
 let savedLesson = null;
@@ -19,6 +25,8 @@ let shownAddress = window.location.href;
 
 // Counts lesson loads, so a slow answer for an earlier lesson can't draw over a later one.
 let latestLessonRequest = 0;
+
+// ---------- Small helpers ----------
 
 // A whole number of at least 1 from the address, or null when it is missing or malformed.
 function readPositiveParam(name) {
@@ -191,7 +199,24 @@ function createTree(tree) {
     return tree.modules.map((moduleRow, index) => createSection(tree, moduleRow, index, moduleLabel));
 }
 
-// ---------- The right-hand side ----------
+// Replaces one lesson's entry in the panel, so a rename or a change of status shows straight away.
+function refreshLessonItem(lesson) {
+    const oldLink = panel.querySelector(`[data-lesson-id="${lesson.id}"]`);
+
+    if (!oldLink) {
+        return;
+    }
+
+    const newItem = createLessonItem(currentTree, lesson);
+
+    if (oldLink.hasAttribute('aria-current')) {
+        newItem.querySelector('a').setAttribute('aria-current', 'page');
+    }
+
+    oldLink.closest('li').replaceWith(newItem);
+}
+
+// ---------- The right-hand side: the subject ----------
 
 function showSubjectSummary(tree) {
     const { moduleLabel } = getLevelDetails(tree.level_name);
@@ -227,22 +252,531 @@ function showSubjectSummary(tree) {
     mainArea.replaceChildren(heading, level, stats, hint);
 }
 
-// Replaces one lesson's entry in the panel, so a rename or a change of status shows straight away.
-function refreshLessonItem(lesson) {
-    const oldLink = panel.querySelector(`[data-lesson-id="${lesson.id}"]`);
+// ---------- Video helpers ----------
 
-    if (!oldLink) {
-        return;
+const VIDEO_LINK_MAX_LENGTH = 2048;
+
+// A web address starting with http:// or https://, the only kind of video link the server accepts.
+function isWebAddress(value) {
+    if (!/^https?:\/\//i.test(value)) {
+        return false;
     }
 
-    const newItem = createLessonItem(currentTree, lesson);
-
-    if (oldLink.hasAttribute('aria-current')) {
-        newItem.querySelector('a').setAttribute('aria-current', 'page');
+    try {
+        const { protocol } = new URL(value);
+        return protocol === 'https:' || protocol === 'http:';
     }
-
-    oldLink.closest('li').replaceWith(newItem);
+    catch {
+        return false;
+    }
 }
+
+function createTextInput(label, placeholder, maxLength) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.placeholder = placeholder;
+    input.maxLength = maxLength;
+    input.setAttribute('aria-label', label);
+    return input;
+}
+
+function createButton(text, className, type = 'button') {
+    const button = document.createElement('button');
+    button.type = type;
+    button.className = className;
+    button.textContent = text;
+    return button;
+}
+
+// Says the login has run out, with a link that opens the login page in a new tab, so that typing isn't lost.
+function describeExpiredSession(target, buttonName) {
+    clearToken();
+    target.textContent = 'Your session has expired. ';
+
+    const link = document.createElement('a');
+    link.href = `login.html?${new URLSearchParams({ next: 'admin.html' })}`;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Log in in a new tab';
+
+    target.append(link, `, then press ${buttonName} again. Your changes are still here.`);
+    showToast('Your session has expired. Log in again in a new tab, then press the button again.', 'error');
+}
+
+// The list of a lesson's videos, with adding, renaming, moving and removing. Each change is saved to the server at once.
+// onChange is told the new list after every change, so the rest of the editor can follow.
+function createVideoManager(lessonId, initialVideos, onChange) {
+    let videos = initialVideos.map((video) => ({ ...video }));
+    let isBusy = false;
+    let rows = [];
+
+    // ----- The pieces that stay on the page -----
+
+    const section = document.createElement('section');
+    section.className = 'admin-videos';
+
+    const heading = document.createElement('h2');
+    heading.textContent = 'Videos';
+    // Focus can be sent here when a row is removed, because that row's own buttons are gone.
+    heading.tabIndex = -1;
+
+    const hint = document.createElement('p');
+    hint.className = 'admin-empty';
+    hint.textContent = 'Each change to a video is saved as soon as you press its button.';
+
+    const list = document.createElement('ul');
+    list.className = 'admin-video-list';
+    list.setAttribute('role', 'list');
+
+    const emptyNote = createEmptyNote('No videos yet.');
+
+    const listMessage = document.createElement('p');
+    listMessage.className = 'form-message';
+    listMessage.setAttribute('role', 'status');
+
+    const addForm = document.createElement('form');
+    addForm.className = 'admin-video admin-video-add';
+    addForm.noValidate = true;
+
+    const addHeading = document.createElement('h3');
+    addHeading.textContent = 'Add a video';
+
+    const addTitle = createTextInput('New video title', 'Title (optional)', TITLE_MAX_LENGTH);
+    const addLink = createTextInput('New video link', 'https://...', VIDEO_LINK_MAX_LENGTH);
+    const addButton = createButton('Add video', 'button button-small', 'submit');
+
+    const addMessage = document.createElement('p');
+    addMessage.className = 'form-message';
+    addMessage.setAttribute('role', 'status');
+
+    addForm.append(addHeading, addTitle, addLink, addButton, addMessage);
+    section.append(heading, hint, list, emptyNote, listMessage, addForm);
+
+    // ----- Messages: under the item they are about, and floating over the page -----
+
+    // The item a message belongs to: a video row, the add box, or the list's own message line.
+    function ownerOf(target) {
+        return target.closest('.admin-video') ?? target;
+    }
+
+    function showIn(target, text, kind = 'info') {
+        showItemNotice(ownerOf(target), target, text, kind);
+    }
+
+    function clearOwner(owner, target) {
+        clearItemNotice(owner, target);
+    }
+
+    function succeed(target, text) {
+        showIn(target, text, 'success');
+        showToast(text);
+    }
+
+    // Says what went wrong under the item that caused it, outlines that item, brings it into view,
+    // and floats a short message that names it.
+    function fail(owner, target, label, text) {
+        showIn(target, text, 'error');
+        scrollToElement(owner);
+        showToast(`${label}: ${text}`, 'error');
+    }
+
+    function describeFailure(status, body) {
+        if (status === 409 && body.code === 'LESSON_WOULD_BE_EMPTY') {
+            return body.error;
+        }
+
+        if (status === 404 && body.error) {
+            return `${body.error} Reload the page to see the current list.`;
+        }
+
+        if (status === 403) {
+            return 'You no longer have access to this.';
+        }
+
+        if (status === 400 && body.error) {
+            return body.error;
+        }
+
+        return 'Sorry, we could not save that. Please try again.';
+    }
+
+    async function send(url, method, body) {
+        const response = await fetch(`${API_URL}${url}`, {
+            method,
+            headers: body === undefined ? buildRequestHeaders() : { ...buildRequestHeaders(), 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        return { response, data };
+    }
+
+    // Runs one change, and only one at a time. Returns what the server sent back, or false if nothing was saved.
+    async function run({ label, owner, target, buttonName, work }) {
+        if (isBusy) {
+            return false;
+        }
+
+        isBusy = true;
+        showIn(listMessage, '');
+        showIn(target, 'Saving...', 'busy');
+
+        try {
+            const { response, data } = await work();
+
+            if (response.status === 401) {
+                describeExpiredSession(target, buttonName);
+                owner.classList.add('has-error');
+                scrollToElement(owner);
+                return false;
+            }
+
+            if (!response.ok) {
+                fail(owner, target, label, describeFailure(response.status, data));
+                return false;
+            }
+
+            return data;
+        }
+        catch (err) {
+            console.error(err);
+            fail(owner, target, label, 'Sorry, we could not save that. Please try again.');
+            return false;
+        }
+        finally {
+            isBusy = false;
+        }
+    }
+
+    // ----- Unsaved typing -----
+
+    // Redrawing the list would throw away what is typed in a row, so changes to the list wait until it is saved.
+    // The row being changed is left out when its own typing doesn't matter.
+    function refuseWhileEditing(exceptRow) {
+        const dirty = rows.find((row) => row !== exceptRow && row.isDirty());
+
+        if (!dirty) {
+            return false;
+        }
+
+        showIn(dirty.message, 'This video has unsaved changes. Save it, or undo the changes, first.', 'error');
+        scrollToElement(dirty.element);
+        showToast(`${dirty.label} has unsaved changes. Save it first.`, 'error');
+        return true;
+    }
+
+    function hasChanges() {
+        return rows.some((row) => row.isDirty()) || addTitle.value.trim() !== '' || addLink.value.trim() !== '';
+    }
+
+    // ----- Showing what changed -----
+
+    function flashRow(videoId) {
+        const item = list.querySelector(`[data-video-id="${videoId}"]`);
+
+        if (!item) {
+            return;
+        }
+
+        item.classList.add('is-flash');
+        item.scrollIntoView({ block: 'nearest' });
+        setTimeout(() => item.classList.remove('is-flash'), 1500);
+    }
+
+    // Makes a move easy to see: the rows slide from where they were to where they are now, and the moved video flashes.
+    // "before" holds each row's place on the screen from before the list was redrawn.
+    function showMove(before, movedId) {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        [...list.children].forEach((item) => {
+            const distance = before.get(item.dataset.videoId) - item.getBoundingClientRect().top;
+
+            if (!reduced && distance !== 0) {
+                item.animate(
+                    [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
+                    { duration: 300, easing: 'ease' }
+                );
+            }
+        });
+
+        flashRow(movedId);
+    }
+
+    // After the list is redrawn, focus goes back to the button that was used, or to the nearest one that still works.
+    function focusRow(videoId, preferred) {
+        const item = list.querySelector(`[data-video-id="${videoId}"]`);
+
+        if (!item) {
+            return;
+        }
+
+        const order = preferred === 'up' ? ['up', 'down'] : ['down', 'up'];
+
+        for (const action of order) {
+            const button = item.querySelector(`[data-action="${action}"]`);
+
+            if (button && !button.disabled) {
+                button.focus({ preventScroll: true });
+                return;
+            }
+        }
+
+        item.querySelector('input').focus({ preventScroll: true });
+    }
+
+    // ----- Changing the list -----
+
+    async function moveVideo(video, row, direction) {
+        clearOwner(row.element, row.message);
+
+        if (refuseWhileEditing()) {
+            return;
+        }
+
+        const before = new Map([...list.children].map((item) => [item.dataset.videoId, item.getBoundingClientRect().top]));
+
+        const result = await run({
+            label: row.label,
+            owner: row.element,
+            target: row.message,
+            buttonName: direction === 'up' ? 'Move up' : 'Move down',
+            work: () => send(`/admin/videos/${video.id}/move`, 'POST', { direction })
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        videos = result;
+        renderRows();
+        showMove(before, video.id);
+        focusRow(video.id, direction);
+
+        const newRow = rows.find((item) => item.videoId === video.id);
+        const position = videos.findIndex((item) => item.id === video.id) + 1;
+
+        succeed(newRow.message, `Moved to position ${position} of ${videos.length}.`);
+        onChange(videos);
+    }
+
+    async function removeVideo(video, row) {
+        clearOwner(row.element, row.message);
+
+        if (refuseWhileEditing(row)) {
+            return;
+        }
+
+        if (!window.confirm('Remove this video from the lesson?')) {
+            return;
+        }
+
+        const result = await run({
+            label: row.label,
+            owner: row.element,
+            target: row.message,
+            buttonName: 'Remove',
+            work: () => send(`/admin/videos/${video.id}`, 'DELETE')
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        videos = result;
+        renderRows();
+
+        // The removed row's buttons are gone, so focus goes to the heading, without putting a cursor in a box.
+        heading.focus({ preventScroll: true });
+        succeed(listMessage, `${row.label} removed.`);
+        onChange(videos);
+    }
+
+    // ----- Drawing the list -----
+
+    function createRow(video, index) {
+        const label = `Video ${index + 1}`;
+
+        const item = document.createElement('li');
+        item.className = 'admin-video';
+        item.dataset.videoId = video.id;
+
+        const form = document.createElement('form');
+        form.noValidate = true;
+
+        const name = document.createElement('p');
+        name.className = 'admin-video-name';
+        name.textContent = label;
+
+        const titleInput = createTextInput(`${label} title`, 'Title (optional)', TITLE_MAX_LENGTH);
+        titleInput.value = video.title ?? '';
+
+        const linkInput = createTextInput(`${label} link`, 'https://...', VIDEO_LINK_MAX_LENGTH);
+        linkInput.value = video.video_link;
+
+        const actions = document.createElement('div');
+        actions.className = 'admin-video-actions';
+
+        const saveButton = createButton('Save', 'button button-small', 'submit');
+        const upButton = createButton('Move up', 'button button-secondary button-small');
+        const downButton = createButton('Move down', 'button button-secondary button-small');
+        const removeButton = createButton('Remove', 'button button-secondary button-danger button-small');
+
+        upButton.dataset.action = 'up';
+        downButton.dataset.action = 'down';
+        removeButton.dataset.action = 'remove';
+
+        // The ends of the list have nowhere further to go.
+        upButton.disabled = index === 0;
+        downButton.disabled = index === videos.length - 1;
+
+        // This row's own message, under it, so an error is shown next to the video that caused it.
+        const rowMessage = document.createElement('p');
+        rowMessage.className = 'form-message';
+        rowMessage.setAttribute('role', 'status');
+
+        actions.append(saveButton, upButton, downButton, removeButton);
+        form.append(name, titleInput, linkInput, actions, rowMessage);
+        item.append(form);
+
+        const row = {
+            videoId: video.id,
+            label,
+            element: item,
+            message: rowMessage,
+            isDirty: () => titleInput.value.trim() !== (video.title ?? '') || linkInput.value.trim() !== video.video_link
+        };
+
+        rows.push(row);
+
+        // What was said about the last action stops being true as soon as something is typed.
+        form.addEventListener('input', (event) => {
+            event.target.removeAttribute('aria-invalid');
+            clearOwner(item, rowMessage);
+        });
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            clearOwner(item, rowMessage);
+
+            const title = titleInput.value.trim();
+            const link = linkInput.value.trim();
+
+            if (!isWebAddress(link)) {
+                linkInput.setAttribute('aria-invalid', 'true');
+                linkInput.focus({ preventScroll: true });
+                fail(item, rowMessage, label, 'A video link must be a web address starting with http:// or https://.');
+                return;
+            }
+
+            // Only what changed is sent. A blank title is sent as null, which means "no title".
+            const changes = {};
+
+            if (title !== (video.title ?? '')) {
+                changes.title = title === '' ? null : title;
+            }
+
+            if (link !== video.video_link) {
+                changes.video_link = link;
+            }
+
+            if (Object.keys(changes).length === 0) {
+                showIn(rowMessage, 'No changes to save.');
+                return;
+            }
+
+            const result = await run({
+                label,
+                owner: item,
+                target: rowMessage,
+                buttonName: 'Save',
+                work: () => send(`/admin/videos/${video.id}`, 'PATCH', changes)
+            });
+
+            if (result === false) {
+                return;
+            }
+
+            video.title = result.title;
+            video.video_link = result.video_link;
+            titleInput.value = video.title ?? '';
+            linkInput.value = video.video_link;
+
+            succeed(rowMessage, `${label} saved.`);
+            onChange(videos);
+        });
+
+        upButton.addEventListener('click', () => moveVideo(video, row, 'up'));
+        downButton.addEventListener('click', () => moveVideo(video, row, 'down'));
+        removeButton.addEventListener('click', () => removeVideo(video, row));
+
+        return item;
+    }
+
+    function renderRows() {
+        rows = [];
+        list.replaceChildren(...videos.map((video, index) => createRow(video, index)));
+        emptyNote.hidden = videos.length > 0;
+    }
+
+    // ----- Adding a video -----
+
+    addForm.addEventListener('input', (event) => {
+        event.target.removeAttribute('aria-invalid');
+        clearOwner(addForm, addMessage);
+    });
+
+    addForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        clearOwner(addForm, addMessage);
+
+        if (refuseWhileEditing()) {
+            return;
+        }
+
+        const title = addTitle.value.trim();
+        const link = addLink.value.trim();
+
+        if (!isWebAddress(link)) {
+            addLink.setAttribute('aria-invalid', 'true');
+            addLink.focus({ preventScroll: true });
+            fail(addForm, addMessage, 'New video', 'A video link must be a web address starting with http:// or https://.');
+            return;
+        }
+
+        const body = title === '' ? { video_link: link } : { title, video_link: link };
+
+        const result = await run({
+            label: 'New video',
+            owner: addForm,
+            target: addMessage,
+            buttonName: 'Add video',
+            work: () => send(`/admin/lessons/${lessonId}/videos`, 'POST', body)
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        videos.push(result);
+        renderRows();
+
+        addTitle.value = '';
+        addLink.value = '';
+
+        // Focus stays where it was, so several videos can be added one after another.
+        flashRow(result.id);
+        succeed(addMessage, `Video ${videos.length} added.`);
+        onChange(videos);
+    });
+
+    renderRows();
+
+    return { element: section, hasChanges };
+}
+
+// ---------- The lesson editor ----------
 
 // What a lesson needs before students can see it. This mirrors the server's rules, and the server's answer is the one that counts.
 function getPublishChecklist({ title, notes, videoCount }) {
@@ -261,9 +795,9 @@ function showLessonEditor(lesson) {
         isFree: lesson.is_free
     };
 
-    // NEW: whether the lesson is live, how many videos it has, and whether a status change is in progress.
+    // Whether the lesson is live, how many videos it has, and whether a status change is in progress.
     let isLive = lesson.is_published;
-    const videoCount = lesson.videos.length;
+    let videoCount = lesson.videos.length;
     let isChangingStatus = false;
 
     // ----- The heading, the status and the live notice -----
@@ -271,7 +805,7 @@ function showLessonEditor(lesson) {
     const heading = document.createElement('h1');
     heading.textContent = 'Edit lesson';
 
-    // NEW: the badge is filled in by renderStatus, because it changes when the lesson is published or unpublished.
+    // The badge is filled in by renderStatus, because it changes when the lesson is published or unpublished.
     const statusBadge = document.createElement('span');
     const unsavedBadge = createBadge('Unsaved changes', 'badge-unsaved');
     unsavedBadge.hidden = true;
@@ -280,7 +814,7 @@ function showLessonEditor(lesson) {
     titleRow.className = 'lesson-title-row';
     titleRow.append(heading, statusBadge, unsavedBadge);
 
-    // NEW: always created, and shown only while the lesson is live.
+    // Always created, and shown only while the lesson is live.
     const notice = document.createElement('p');
     notice.className = 'admin-notice';
     notice.textContent = 'This lesson is live. Students see changes as soon as you save.';
@@ -358,7 +892,7 @@ function showLessonEditor(lesson) {
 
     form.append(titleField, notesField, freeLabel, saveButton, saveMessage);
 
-    // ----- NEW: the publishing box -----
+    // ----- The publishing box -----
 
     const statusSection = document.createElement('section');
     statusSection.className = 'admin-status';
@@ -381,34 +915,29 @@ function showLessonEditor(lesson) {
 
     statusSection.append(statusHeading, statusText, checklist, statusButton, statusMessage);
 
-    // ----- What is known about the lesson, read-only for now -----
+    // ----- What is known about the lesson -----
 
     const lastEditedValue = document.createElement('dd');
     lastEditedValue.textContent = formatDate(lesson.updated_at);
 
+    const videosValue = document.createElement('dd');
+    videosValue.textContent = String(videoCount);
+
+    const topicValue = document.createElement('dd');
+    topicValue.textContent = lesson.topic_title;
+
     const facts = document.createElement('dl');
     facts.className = 'admin-facts';
 
-    [
-        ['Topic', lesson.topic_title],
-        ['Videos', String(videoCount)]
-    ].forEach(([name, value]) => {
+    [['Topic', topicValue], ['Videos', videosValue], ['Last edited', lastEditedValue]].forEach(([name, valueElement]) => {
         const term = document.createElement('dt');
         term.textContent = name;
-
-        const description = document.createElement('dd');
-        description.textContent = value;
-
-        facts.append(term, description);
+        facts.append(term, valueElement);
     });
-
-    const lastEditedTerm = document.createElement('dt');
-    lastEditedTerm.textContent = 'Last edited';
-    facts.append(lastEditedTerm, lastEditedValue);
 
     const note = document.createElement('p');
     note.className = 'admin-empty';
-    note.textContent = 'Videos and deleting come in the next stages.';
+    note.textContent = 'Deleting comes in the next stage.';
 
     // ----- Changes, and what the page says about them -----
 
@@ -416,11 +945,6 @@ function showLessonEditor(lesson) {
         return titleInput.value.trim() !== savedLesson.title
             || notesInput.value !== savedLesson.notes
             || freeInput.checked !== savedLesson.isFree;
-    }
-
-    function clearStatusMessage() {
-        statusMessage.textContent = '';
-        statusMessage.classList.remove('is-success');
     }
 
     // Everything that depends on the lesson's status and its saved content, drawn in one place.
@@ -460,12 +984,14 @@ function showLessonEditor(lesson) {
     }
 
     function clearMessages() {
-        titleError.textContent = '';
-        notesError.textContent = '';
-        saveMessage.textContent = '';
-        saveMessage.classList.remove('is-success');
-        titleInput.removeAttribute('aria-invalid');
-        notesInput.removeAttribute('aria-invalid');
+        clearItemNotice(titleField, titleError);
+        clearItemNotice(notesField, notesError);
+        clearItemNotice(saveMessage, saveMessage);
+    }
+
+    function clearStatusMessage() {
+        clearItemNotice(statusMessage, statusMessage);
+        checklist.classList.remove('is-attempted');
     }
 
     // Nothing can be typed while a save is in progress, so the save can't overwrite what is typed during it.
@@ -477,50 +1003,37 @@ function showLessonEditor(lesson) {
         saveButton.textContent = isBusy ? 'Saving...' : 'Save';
     }
 
-    // The session ran out while editing. The typing is kept: a login in another tab is shared by this one.
-    // NEW: it now writes into whichever message area the action used, and names that action's button.
-    function showSessionExpired(target, buttonName) {
-        clearToken();
-        target.textContent = 'Your session has expired. ';
-
-        const link = document.createElement('a');
-        link.href = `login.html?${new URLSearchParams({ next: 'admin.html' })}`;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = 'Log in in a new tab';
-
-        target.append(link, `, then press ${buttonName} again. Your changes are still here.`);
-    }
-
+    // Says what went wrong where it happened: under the field at fault, with a floating message as well.
     function explainFailure(status, body) {
         if (status === 409 && body.code === 'LESSON_WOULD_BE_EMPTY') {
-            notesError.textContent = body.error;
+            showItemNotice(notesField, notesError, body.error, 'error');
             notesInput.setAttribute('aria-invalid', 'true');
-            notesInput.focus();
+            scrollToElement(notesField);
+            notesInput.focus({ preventScroll: true });
+            showToast(`Not saved. ${body.error}`, 'error');
             return;
         }
+
+        let text = 'Sorry, we could not save your changes. Please try again.';
 
         if (status === 404) {
-            saveMessage.textContent = 'This lesson no longer exists. Reload the page to see the current list.';
-            return;
+            text = 'This lesson no longer exists. Reload the page to see the current list.';
+        }
+        else if (status === 403) {
+            text = 'You no longer have access to this.';
+        }
+        else if (status === 400 && body.error) {
+            text = body.error;
         }
 
-        if (status === 403) {
-            saveMessage.textContent = 'You no longer have access to this.';
-            return;
-        }
-
-        if (status === 400 && body.error) {
-            saveMessage.textContent = body.error;
-            return;
-        }
-
-        saveMessage.textContent = 'Sorry, we could not save your changes. Please try again.';
+        showItemNotice(saveMessage, saveMessage, text, 'error');
+        showToast(`Not saved. ${text}`, 'error');
     }
 
     // Brings the form and the panel in line with what the server kept.
     function applySaved(updated) {
         clearStatusMessage();
+
         savedLesson.title = updated.title;
         savedLesson.notes = updated.note_content ?? '';
         savedLesson.isFree = updated.is_free;
@@ -548,8 +1061,8 @@ function showLessonEditor(lesson) {
         }
 
         refreshState();
-        saveMessage.textContent = 'Saved.';
-        saveMessage.classList.add('is-success');
+        showItemNotice(saveMessage, saveMessage, 'Saved.', 'success');
+        showToast(isLive ? 'Saved. Students see this change now.' : 'Saved.');
     }
 
     async function save() {
@@ -563,9 +1076,11 @@ function showLessonEditor(lesson) {
         const title = titleInput.value.trim();
 
         if (title === '') {
-            titleError.textContent = 'Add a title.';
+            showItemNotice(titleField, titleError, 'Add a title.', 'error');
             titleInput.setAttribute('aria-invalid', 'true');
-            titleInput.focus();
+            scrollToElement(titleField);
+            titleInput.focus({ preventScroll: true });
+            showToast('Not saved. Add a title.', 'error');
             return;
         }
 
@@ -585,7 +1100,8 @@ function showLessonEditor(lesson) {
         }
 
         if (Object.keys(changes).length === 0) {
-            saveMessage.textContent = 'No changes to save.';
+            showItemNotice(saveMessage, saveMessage, 'No changes to save.');
+            showToast('No changes to save.');
             return;
         }
 
@@ -600,7 +1116,7 @@ function showLessonEditor(lesson) {
             });
 
             if (response.status === 401) {
-                showSessionExpired(saveMessage, 'Save');
+                describeExpiredSession(saveMessage, 'Save');
                 return;
             }
 
@@ -615,38 +1131,47 @@ function showLessonEditor(lesson) {
         }
         catch (err) {
             console.error(err);
-            saveMessage.textContent = 'Sorry, we could not save your changes. Please try again.';
+            showItemNotice(saveMessage, saveMessage, 'Sorry, we could not save your changes. Please try again.', 'error');
+            showToast('Not saved. Sorry, we could not reach the server. Please try again.', 'error');
         }
         finally {
             isSavingLesson = false;
 
             if (saveButton.isConnected) {
                 setBusy(false);
-                saveButton.focus();
+                saveButton.focus({ preventScroll: true });
             }
         }
     }
 
-    // ----- NEW: publishing and unpublishing -----
+    // ----- Publishing and unpublishing -----
+
+    // A message under the Publishing box. What is still missing stays red in the list for as long as the message does.
+    function showStatusNotice(text, kind) {
+        showItemNotice(statusMessage, statusMessage, text, kind);
+
+        if (kind === 'error') {
+            setTimeout(() => checklist.classList.remove('is-attempted'), 10000);
+        }
+    }
 
     function explainStatusFailure(status, body) {
+        let text = 'Sorry, we could not change the status. Please try again.';
+
         if (status === 409 && body.code === 'LESSON_NOT_READY') {
             const reasons = (body.problems ?? []).map((problem) => problem.message).join(' ');
-            statusMessage.textContent = `This lesson is not ready to publish. ${reasons}`.trim();
-            return;
+            text = `This lesson is not ready to publish. ${reasons}`.trim();
+            checklist.classList.add('is-attempted');
+        }
+        else if (status === 404) {
+            text = 'This lesson no longer exists. Reload the page to see the current list.';
+        }
+        else if (status === 403) {
+            text = 'You no longer have access to this.';
         }
 
-        if (status === 404) {
-            statusMessage.textContent = 'This lesson no longer exists. Reload the page to see the current list.';
-            return;
-        }
-
-        if (status === 403) {
-            statusMessage.textContent = 'You no longer have access to this.';
-            return;
-        }
-
-        statusMessage.textContent = 'Sorry, we could not change the status. Please try again.';
+        showStatusNotice(text, 'error');
+        showToast(`Status not changed. ${text}`, 'error');
     }
 
     // Brings the page in line with the status the server now has.
@@ -662,10 +1187,12 @@ function showLessonEditor(lesson) {
             refreshLessonItem(found.lesson);
         }
 
-        statusMessage.textContent = isLive
+        const text = isLive
             ? 'Published. Students can see this lesson now.'
             : 'Unpublished. Students can no longer see this lesson.';
-        statusMessage.classList.add('is-success');
+
+        showItemNotice(statusMessage, statusMessage, text, 'success');
+        showToast(text);
     }
 
     async function changeStatus() {
@@ -676,12 +1203,15 @@ function showLessonEditor(lesson) {
         clearStatusMessage();
 
         // Before asking the server, the page says what is missing, so an obvious problem doesn't cost a request.
-        // The list above already names it, including unsaved changes.
+        // What is still missing is shown in red in the list above.
         if (!isLive) {
             const items = getPublishChecklist({ title: savedLesson.title, notes: savedLesson.notes, videoCount });
 
             if (hasChanges() || !items.every((item) => item.met)) {
-                statusMessage.textContent = 'Finish the list above first.';
+                showStatusNotice('Finish the list above first.', 'error');
+                checklist.classList.add('is-attempted');
+                scrollToElement(statusSection);
+                showToast('Not published. Finish the list in the Publishing box first.', 'error');
                 return;
             }
         }
@@ -696,7 +1226,7 @@ function showLessonEditor(lesson) {
             });
 
             if (response.status === 401) {
-                showSessionExpired(statusMessage, isLive ? 'Unpublish' : 'Publish');
+                describeExpiredSession(statusMessage, isLive ? 'Unpublish' : 'Publish');
                 return;
             }
 
@@ -711,7 +1241,8 @@ function showLessonEditor(lesson) {
         }
         catch (err) {
             console.error(err);
-            statusMessage.textContent = 'Sorry, we could not change the status. Please try again.';
+            showStatusNotice('Sorry, we could not change the status. Please try again.', 'error');
+            showToast('Status not changed. Sorry, we could not reach the server. Please try again.', 'error');
         }
         finally {
             isChangingStatus = false;
@@ -719,21 +1250,21 @@ function showLessonEditor(lesson) {
 
             // A disabled button loses keyboard focus, so it is given back.
             if (statusButton.isConnected) {
-                statusButton.focus();
+                statusButton.focus({ preventScroll: true });
             }
         }
     }
 
-    statusButton.addEventListener('click', changeStatus);
+    // ----- Wiring it together -----
 
     function handleInput() {
         // What the page said about the last action stops being true as soon as the form changes.
-        saveMessage.textContent = '';
-        saveMessage.classList.remove('is-success');
+        clearMessages();
         clearStatusMessage();
         refreshState();
     }
 
+    statusButton.addEventListener('click', changeStatus);
     form.addEventListener('input', handleInput);
 
     form.addEventListener('submit', (event) => {
@@ -741,9 +1272,39 @@ function showLessonEditor(lesson) {
         save();
     });
 
-    editorHasChanges = hasChanges;
+    // The server stamps a new "last edited" time on every video change, so it is fetched again to show it.
+    async function refreshLastEdited() {
+        try {
+            const fresh = await fetchAdminJson(`${API_URL}/admin/lessons/${lesson.id}`);
 
-    mainArea.replaceChildren(titleRow, notice, form, statusSection, facts, note);
+            if (lastEditedValue.isConnected) {
+                lastEditedValue.textContent = formatDate(fresh.updated_at);
+            }
+        }
+        catch (err) {
+            console.error(err);
+        }
+    }
+
+    // Brings everything that depends on the videos in line: the count, the panel's markers, and the publishing checklist.
+    const videoManager = createVideoManager(lesson.id, lesson.videos, (updatedVideos) => {
+        videoCount = updatedVideos.length;
+        videosValue.textContent = String(videoCount);
+
+        const found = findLesson(currentTree, lesson.id);
+
+        if (found) {
+            found.lesson.video_count = videoCount;
+            refreshLessonItem(found.lesson);
+        }
+
+        renderStatus();
+        refreshLastEdited();
+    });
+
+    editorHasChanges = () => hasChanges() || videoManager.hasChanges();
+
+    mainArea.replaceChildren(titleRow, notice, form, videoManager.element, statusSection, facts, note);
     refreshState();
 }
 
@@ -878,6 +1439,8 @@ async function loadContentManager() {
         }
     }
 }
+
+// ---------- Moving around the page ----------
 
 // One listener for the whole panel. Choosing a lesson changes the address without reloading the page.
 panel.addEventListener('click', (event) => {
