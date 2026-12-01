@@ -401,17 +401,6 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         return 'Sorry, we could not save that. Please try again.';
     }
 
-    async function send(url, method, body) {
-        const response = await fetch(`${API_URL}${url}`, {
-            method,
-            headers: body === undefined ? buildRequestHeaders() : { ...buildRequestHeaders(), 'Content-Type': 'application/json' },
-            body: body === undefined ? undefined : JSON.stringify(body)
-        });
-
-        const data = await response.json().catch(() => ({}));
-
-        return { response, data };
-    }
 
     // Runs one change, and only one at a time. Returns what the server sent back, or false if nothing was saved.
     async function run({ label, owner, target, buttonName, work }) {
@@ -424,17 +413,17 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         showIn(target, 'Saving...', 'busy');
 
         try {
-            const { response, data } = await work();
+            const { ok, status, data } = await work();
 
-            if (response.status === 401) {
+            if (status === 401) {
                 describeExpiredSession(target, buttonName);
                 owner.classList.add('has-error');
                 scrollToElement(owner);
                 return false;
             }
 
-            if (!response.ok) {
-                fail(owner, target, label, describeFailure(response.status, data));
+            if (!ok) {
+                fail(owner, target, label, describeFailure(status, data));
                 return false;
             }
 
@@ -542,7 +531,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
             owner: row.element,
             target: row.message,
             buttonName: direction === 'up' ? 'Move up' : 'Move down',
-            work: () => send(`/admin/videos/${video.id}/move`, 'POST', { direction })
+            work: () => sendAdminJson(`${API_URL}/admin/videos/${video.id}/move`, 'POST', { direction })
         });
 
         if (result === false) {
@@ -577,7 +566,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
             owner: row.element,
             target: row.message,
             buttonName: 'Remove',
-            work: () => send(`/admin/videos/${video.id}`, 'DELETE')
+            work: () => sendAdminJson(`${API_URL}/admin/videos/${video.id}`, 'DELETE')
         });
 
         if (result === false) {
@@ -691,7 +680,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
                 owner: item,
                 target: rowMessage,
                 buttonName: 'Save',
-                work: () => send(`/admin/videos/${video.id}`, 'PATCH', changes)
+                work: () => sendAdminJson(`${API_URL}/admin/videos/${video.id}`, 'PATCH', changes)
             });
 
             if (result === false) {
@@ -752,7 +741,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
             owner: addForm,
             target: addMessage,
             buttonName: 'Add video',
-            work: () => send(`/admin/lessons/${lessonId}/videos`, 'POST', body)
+            work: () => sendAdminJson(`${API_URL}/admin/lessons/${lessonId}/videos`, 'POST', body)
         });
 
         if (result === false) {
@@ -1109,25 +1098,23 @@ function showLessonEditor(lesson) {
         setBusy(true);
 
         try {
-            const response = await fetch(`${API_URL}/admin/lessons/${savedLesson.id}`, {
-                method: 'PATCH',
-                headers: { ...buildRequestHeaders(), 'Content-Type': 'application/json' },
-                body: JSON.stringify(changes)
-            });
+            const { ok, status, data } = await sendAdminJson(
+                `${API_URL}/admin/lessons/${savedLesson.id}`,
+                'PATCH',
+                changes
+            );
 
-            if (response.status === 401) {
+            if (status === 401) {
                 describeExpiredSession(saveMessage, 'Save');
                 return;
             }
 
-            const body = await response.json().catch(() => ({}));
-
-            if (!response.ok) {
-                explainFailure(response.status, body);
+            if (!ok) {
+                explainFailure(status, data);
                 return;
             }
 
-            applySaved(body);
+            applySaved(data);
         }
         catch (err) {
             console.error(err);
@@ -1220,24 +1207,20 @@ function showLessonEditor(lesson) {
         renderStatus();
 
         try {
-            const response = await fetch(`${API_URL}/admin/lessons/${savedLesson.id}/${isLive ? 'unpublish' : 'publish'}`, {
-                method: 'POST',
-                headers: buildRequestHeaders()
-            });
+            const action = isLive ? 'unpublish' : 'publish';
+            const { ok, status, data } = await sendAdminJson(`${API_URL}/admin/lessons/${savedLesson.id}/${action}`, 'POST');
 
-            if (response.status === 401) {
+            if (status === 401) {
                 describeExpiredSession(statusMessage, isLive ? 'Unpublish' : 'Publish');
                 return;
             }
 
-            const body = await response.json().catch(() => ({}));
-
-            if (!response.ok) {
-                explainStatusFailure(response.status, body);
+            if (!ok) {
+                explainStatusFailure(status, data);
                 return;
             }
 
-            applyStatus(body);
+            applyStatus(data);
         }
         catch (err) {
             console.error(err);
