@@ -1057,6 +1057,21 @@ main.course {
     font-size: 0.875rem;
 }
 
+/* The Edit structure switch. When it is on, it takes the primary colour, so it is clear that editing is on. */
+.admin-structure-toggle {
+    margin-bottom: var(--space-sm);
+}
+
+.admin-structure-toggle[aria-pressed="true"] {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+
+/* The note at the top of the tree while editing is on. */
+.admin-tree .admin-notice {
+    margin: 0 0 var(--space-sm);
+}
+
 .badge-muted {
     border: 1px solid var(--color-border);
     background: var(--color-bg);

@@ -26,6 +26,13 @@ let shownAddress = window.location.href;
 // Counts lesson loads, so a slow answer for an earlier lesson can't draw over a later one.
 let latestLessonRequest = 0;
 
+// Whether the tree shows its editing controls. Off by default, so browsing the tree stays uncluttered.
+let isEditingStructure = false;
+
+// Holds the tree, under the subject picker. Only this part is redrawn, so the picker keeps its choice.
+const treeContainer = document.createElement('div');
+treeContainer.className = 'admin-tree';
+
 // ---------- Small helpers ----------
 
 // A whole number of at least 1 from the address, or null when it is missing or malformed.
@@ -151,6 +158,7 @@ function createEmptyNote(text) {
 function createTopic(tree, topic, index) {
     const details = document.createElement('details');
     details.className = 'admin-topic';
+    details.dataset.key = `topic-${topic.id}`;
 
     const summary = document.createElement('summary');
     summary.textContent = `${index + 1}. ${topic.title}`;
@@ -172,6 +180,7 @@ function createTopic(tree, topic, index) {
 function createSection(tree, moduleRow, index, moduleLabel) {
     const details = document.createElement('details');
     details.className = 'admin-section';
+    details.dataset.key = `module-${moduleRow.id}`;
 
     const summary = document.createElement('summary');
     summary.textContent = `${moduleLabel} ${index + 1}: ${moduleRow.title}`;
@@ -214,6 +223,53 @@ function refreshLessonItem(lesson) {
     }
 
     oldLink.closest('li').replaceWith(newItem);
+}
+
+// Draws the tree from currentTree. Every change to the structure updates currentTree first, then calls this,
+// so the panel always matches the data. Open sections and topics, and the highlighted lesson, survive the redraw.
+function renderTree() {
+    const openKeys = new Set(
+        [...treeContainer.querySelectorAll('details[open]')].map((details) => details.dataset.key)
+    );
+
+    const parts = createTree(currentTree);
+
+    if (isEditingStructure) {
+        const note = document.createElement('p');
+        note.className = 'admin-notice';
+        note.textContent = 'Editing structure. Each change is saved as soon as you press its button.';
+        parts.unshift(note);
+    }
+
+    treeContainer.replaceChildren(...parts);
+
+    treeContainer.querySelectorAll('details').forEach((details) => {
+        details.open = openKeys.has(details.dataset.key);
+    });
+
+    // The editor isn't reloaded, so only the highlight is put back.
+    const lessonId = readPositiveParam('lesson');
+    const currentLink = lessonId === null ? null : treeContainer.querySelector(`[data-lesson-id="${lessonId}"]`);
+
+    if (currentLink) {
+        currentLink.setAttribute('aria-current', 'page');
+    }
+}
+
+// The button that turns the tree's editing controls on and off.
+// aria-pressed tells a screen reader it is a switch, and whether it is on.
+function createStructureToggle() {
+    const button = createButton('Edit structure', 'button button-secondary button-small admin-structure-toggle');
+    button.setAttribute('aria-pressed', 'false');
+
+    button.addEventListener('click', () => {
+        isEditingStructure = !isEditingStructure;
+        button.setAttribute('aria-pressed', String(isEditingStructure));
+        button.textContent = isEditingStructure ? 'Done editing' : 'Edit structure';
+        renderTree();
+    });
+
+    return button;
 }
 
 // ---------- The right-hand side: the subject ----------
@@ -1400,7 +1456,8 @@ async function loadContentManager() {
         currentTree = await fetchAdminJson(`${API_URL}/admin/subjects/${subjectId}/tree`);
         document.title = `${currentTree.name} | Content | ${SITE_NAME}`;
 
-        panelContent.append(...createTree(currentTree));
+        panelContent.append(createStructureToggle(), treeContainer);
+        renderTree();
         selectLesson(readPositiveParam('lesson'));
     }
     catch (err) {
@@ -1473,3 +1530,4 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 loadContentManager();
+
