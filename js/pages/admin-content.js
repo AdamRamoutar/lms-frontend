@@ -29,6 +29,9 @@ let latestLessonRequest = 0;
 // Whether the tree shows its editing controls. Off by default, so browsing the tree stays uncluttered.
 let isEditingStructure = false;
 
+// Closes whichever Add form is open, so only one is open at a time. Set by the form that opened last.
+let closeOpenAddForm = null;
+
 // Holds the tree, under the subject picker. Only this part is redrawn, so the picker keeps its choice.
 const treeContainer = document.createElement('div');
 treeContainer.className = 'admin-tree';
@@ -66,6 +69,23 @@ function findLesson(tree, lessonId) {
     }
 
     return null;
+}
+
+// Turns a refused admin request into a sentence for the page. The server's own message is used where it is meant for people.
+function describeAdminFailure(status, data) {
+    if (status === 403) {
+        return 'You no longer have access to this.';
+    }
+
+    if (status === 404 && data.error) {
+        return `${data.error} Reload the page to see the current list.`;
+    }
+
+    if ((status === 400 || status === 409) && data.error) {
+        return data.error;
+    }
+
+    return 'Sorry, we could not save that. Please try again.';
 }
 
 // ---------- The panel ----------
@@ -166,13 +186,23 @@ function createTopic(tree, topic, index) {
 
     if (topic.lessons.length === 0) {
         details.append(createEmptyNote('No lessons yet.'));
-        return details;
+    }
+    else {
+        const list = document.createElement('ul');
+        list.className = 'admin-lessons';
+        list.append(...topic.lessons.map((lesson) => createLessonItem(tree, lesson)));
+        details.append(list);
     }
 
-    const list = document.createElement('ul');
-    list.className = 'admin-lessons';
-    list.append(...topic.lessons.map((lesson) => createLessonItem(tree, lesson)));
-    details.append(list);
+    if (isEditingStructure) {
+        details.append(createAddForm({
+            buttonText: 'Add lesson',
+            inputLabel: `New lesson title in ${topic.title}`,
+            placeholder: 'Lesson title',
+            url: `${API_URL}/admin/topics/${topic.id}/lessons`,
+            onAdded: (created) => handleLessonAdded(topic, created)
+        }));
+    }
 
     return details;
 }
@@ -188,24 +218,44 @@ function createSection(tree, moduleRow, index, moduleLabel) {
 
     if (moduleRow.topics.length === 0) {
         details.append(createEmptyNote('No topics yet.'));
-        return details;
     }
 
     moduleRow.topics.forEach((topic, topicIndex) => {
         details.append(createTopic(tree, topic, topicIndex));
     });
 
+    if (isEditingStructure) {
+        details.append(createAddForm({
+            buttonText: 'Add topic',
+            inputLabel: `New topic title in ${moduleRow.title}`,
+            placeholder: 'Topic title',
+            url: `${API_URL}/admin/modules/${moduleRow.id}/topics`,
+            onAdded: (created) => handleTopicAdded(moduleRow, created)
+        }));
+    }
+
     return details;
 }
 
 function createTree(tree) {
     const { moduleLabel } = getLevelDetails(tree.level_name);
+    const word = moduleLabel.toLowerCase();
 
-    if (tree.modules.length === 0) {
-        return [createEmptyNote(`This subject has no ${moduleLabel.toLowerCase()}s yet.`)];
+    const parts = tree.modules.length === 0
+        ? [createEmptyNote(`This subject has no ${word}s yet.`)]
+        : tree.modules.map((moduleRow, index) => createSection(tree, moduleRow, index, moduleLabel));
+
+    if (isEditingStructure) {
+        parts.push(createAddForm({
+            buttonText: `Add ${word}`,
+            inputLabel: `New ${word} title`,
+            placeholder: `${moduleLabel} title`,
+            url: `${API_URL}/admin/subjects/${tree.id}/modules`,
+            onAdded: handleSectionAdded
+        }));
     }
 
-    return tree.modules.map((moduleRow, index) => createSection(tree, moduleRow, index, moduleLabel));
+    return parts;
 }
 
 // Replaces one lesson's entry in the panel, so a rename or a change of status shows straight away.
@@ -228,6 +278,9 @@ function refreshLessonItem(lesson) {
 // Draws the tree from currentTree. Every change to the structure updates currentTree first, then calls this,
 // so the panel always matches the data. Open sections and topics, and the highlighted lesson, survive the redraw.
 function renderTree() {
+
+    // The redraw replaces every Add form, so any reference to an old one is dropped.
+    closeOpenAddForm = null;
     const openKeys = new Set(
         [...treeContainer.querySelectorAll('details[open]')].map((details) => details.dataset.key)
     );
@@ -270,6 +323,212 @@ function createStructureToggle() {
     });
 
     return button;
+}
+
+// The "Add …" button at the end of a list in the tree. Pressing it opens a small form in its place.
+// The form sends the title to url. On success, the server's answer goes to onAdded, which updates currentTree and redraws.
+function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'admin-add';
+
+    const openButton = createButton(`+ ${buttonText}`, 'admin-add-button');
+
+    const form = document.createElement('form');
+    form.className = 'admin-add-form';
+    form.noValidate = true;
+    form.hidden = true;
+
+    const input = createTextInput(inputLabel, placeholder, TITLE_MAX_LENGTH);
+    const saveButton = createButton('Save', 'button button-small', 'submit');
+    const cancelButton = createButton('Cancel', 'button button-secondary button-small');
+
+    const actions = document.createElement('div');
+    actions.className = 'admin-add-actions';
+    actions.append(saveButton, cancelButton);
+
+    const message = document.createElement('p');
+    message.className = 'form-message';
+    message.setAttribute('role', 'status');
+
+    form.append(input, actions, message);
+    wrapper.append(openButton, form);
+
+    let isSaving = false;
+
+    function close() {
+        clearItemNotice(form, message);
+        input.value = '';
+        form.hidden = true;
+        openButton.hidden = false;
+
+        if (closeOpenAddForm === close) {
+            closeOpenAddForm = null;
+        }
+    }
+
+    function open() {
+        if (closeOpenAddForm) {
+            closeOpenAddForm();
+        }
+
+        closeOpenAddForm = close;
+        openButton.hidden = true;
+        form.hidden = false;
+        input.focus();
+    }
+
+    // Nothing can be typed or pressed twice while the request is on its way.
+    function setBusy(busy) {
+        isSaving = busy;
+        input.readOnly = busy;
+        saveButton.disabled = busy;
+        cancelButton.disabled = busy;
+        saveButton.textContent = busy ? 'Saving...' : 'Save';
+    }
+
+    function fail(text) {
+        showItemNotice(form, message, text, 'error');
+        showToast(`Not added. ${text}`, 'error');
+        input.focus();
+    }
+
+    openButton.addEventListener('click', open);
+
+    cancelButton.addEventListener('click', () => {
+        close();
+        openButton.focus();
+    });
+
+    // Escape cancels. stopPropagation keeps the same key press from also closing the phone drawer.
+    form.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !isSaving) {
+            event.stopPropagation();
+            close();
+            openButton.focus();
+        }
+    });
+
+    // What was said about the last attempt stops being true as soon as something is typed.
+    form.addEventListener('input', () => clearItemNotice(form, message));
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
+        if (isSaving) {
+            return;
+        }
+
+        clearItemNotice(form, message);
+        const title = input.value.trim();
+
+        // The page checks first, so an obvious mistake doesn't cost a request. The server checks again.
+        if (title === '') {
+            input.setAttribute('aria-invalid', 'true');
+            fail('Add a title.');
+            return;
+        }
+
+        setBusy(true);
+
+        try {
+            const { ok, status, data } = await sendAdminJson(url, 'POST', { title });
+
+            if (status === 401) {
+                describeExpiredSession(message, 'Save');
+                return;
+            }
+
+            if (!ok) {
+                fail(describeAdminFailure(status, data));
+                return;
+            }
+
+            onAdded(data);
+        }
+        catch (err) {
+            console.error(err);
+            fail('Sorry, we could not reach the server. Please try again.');
+        }
+        finally {
+            // After a success the tree is redrawn and this form is gone, so there is nothing to reset.
+            if (saveButton.isConnected) {
+                setBusy(false);
+            }
+        }
+    });
+
+    return wrapper;
+}
+
+// Makes one element in the tree flash briefly and brings it into view, so a change is easy to spot.
+function flashInTree(element) {
+    element.classList.add('is-flash');
+    element.scrollIntoView({ block: 'nearest' });
+    setTimeout(() => element.classList.remove('is-flash'), 1500);
+}
+
+// After a redraw, opens one section or topic and whatever it sits in, brings it into view, flashes it,
+// and puts focus on it, because the form that had focus is gone.
+function revealInTree(key) {
+    const details = treeContainer.querySelector(`[data-key="${key}"]`);
+
+    if (!details) {
+        return;
+    }
+
+    let current = details;
+
+    while (current) {
+        current.open = true;
+        current = current.parentElement.closest('details');
+    }
+
+    const summary = details.querySelector('summary');
+    flashInTree(summary);
+    summary.focus({ preventScroll: true });
+}
+
+function handleSectionAdded(created) {
+    const { moduleLabel } = getLevelDetails(currentTree.level_name);
+
+    currentTree.modules.push({ ...created, topics: [] });
+    renderTree();
+    revealInTree(`module-${created.id}`);
+    showToast(`${moduleLabel} "${created.title}" added.`);
+}
+
+function handleTopicAdded(moduleRow, created) {
+    moduleRow.topics.push({ ...created, module_id: moduleRow.id, lessons: [] });
+    renderTree();
+    revealInTree(`topic-${created.id}`);
+    showToast(`Topic "${created.title}" added.`);
+}
+
+// A new lesson opens in the editor, so it can be filled in straight away.
+// If the open lesson has unsaved changes, the admin decides first. Staying keeps them, and the new lesson flashes in the tree.
+function handleLessonAdded(topic, created) {
+    topic.lessons.push({ ...created, topic_id: topic.id, has_notes: false, video_count: 0 });
+    renderTree();
+
+    const wantsToLeave = !editorHasChanges() || window.confirm(
+        'Lesson added. The lesson you are editing has unsaved changes. Leave it without saving and open the new lesson?'
+    );
+
+    if (!wantsToLeave) {
+        const newLink = treeContainer.querySelector(`[data-lesson-id="${created.id}"]`);
+
+        if (newLink) {
+            flashInTree(newLink);
+            newLink.focus({ preventScroll: true });
+        }
+
+        showToast(`Lesson "${created.title}" added as a draft. Your unsaved changes are still here.`);
+        return;
+    }
+
+    showToast(`Lesson "${created.title}" added as a draft.`);
+    window.history.pushState(null, '', `admin-content.html?subject=${currentTree.id}&lesson=${created.id}`);
+    selectLesson(created.id);
 }
 
 // ---------- The right-hand side: the subject ----------

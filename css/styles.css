@@ -576,10 +576,25 @@ main {
 
 /* One class per tint. A new tint is two variables plus one rule here.
    These come after the rules that set a default background, so they win. */
-.tone-blue { background: var(--tone-blue-bg); color: var(--tone-blue-fg); }
-.tone-purple { background: var(--tone-purple-bg); color: var(--tone-purple-fg); }
-.tone-green { background: var(--tone-green-bg); color: var(--tone-green-fg); }
-.tone-amber { background: var(--tone-amber-bg); color: var(--tone-amber-fg); }
+.tone-blue {
+    background: var(--tone-blue-bg);
+    color: var(--tone-blue-fg);
+}
+
+.tone-purple {
+    background: var(--tone-purple-bg);
+    color: var(--tone-purple-fg);
+}
+
+.tone-green {
+    background: var(--tone-green-bg);
+    color: var(--tone-green-fg);
+}
+
+.tone-amber {
+    background: var(--tone-amber-bg);
+    color: var(--tone-amber-fg);
+}
 
 @media (prefers-reduced-motion: reduce) {
     .card {
@@ -994,6 +1009,7 @@ main.course {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     .course-panel,
     .course-panel.is-open {
         transition: none;
@@ -1007,8 +1023,8 @@ main.course {
     margin-top: var(--space-xs);
 }
 
-.admin-section > summary,
-.admin-topic > summary {
+.admin-section>summary,
+.admin-topic>summary {
     padding: var(--space-sm) var(--space-md);
     font-weight: 600;
     cursor: pointer;
@@ -1018,7 +1034,7 @@ main.course {
     margin-left: var(--space-md);
 }
 
-.admin-topic > summary {
+.admin-topic>summary {
     font-weight: 500;
 }
 
@@ -1042,6 +1058,22 @@ main.course {
 
 .admin-lesson-link:hover {
     background: var(--color-bg);
+}
+
+/* The chosen lesson in the admin tree. The student pages fill the current item with the primary colour, but these rows
+   carry badges, which clash with that fill. A tint with a bar on the left keeps the badges readable.
+   ".course-panel" is repeated so this beats the course page's rule, including its :hover version. */
+.course-panel .admin-lesson-link[aria-current="page"],
+.course-panel .admin-lesson-link[aria-current="page"]:hover {
+    background: var(--tone-blue-bg);
+    color: var(--color-text);
+    box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+/* Smaller badges in the narrow tree, so a short title isn't squeezed onto two lines. */
+.admin-badges .badge {
+    padding: 0 var(--space-xs);
+    font-size: 0.7rem;
 }
 
 .admin-badges {
@@ -1070,6 +1102,68 @@ main.course {
 /* The note at the top of the tree while editing is on. */
 .admin-tree .admin-notice {
     margin: 0 0 var(--space-sm);
+}
+
+/* The Add buttons are quiet text buttons, so the tree's own items stay the main thing to read.
+   Each one lines up with the items of the list it adds to. */
+.admin-add-button {
+    display: block;
+    padding: var(--space-xs) var(--space-md);
+    border: none;
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.admin-add-button:hover {
+    background: var(--color-bg);
+    color: var(--color-primary);
+}
+
+/* Lessons sit in a list indented by space-md, and topics are indented by space-md inside a section,
+   so "Add lesson" and "Add topic" are indented the same as the items they add. */
+.admin-topic>.admin-add,
+.admin-section>.admin-add {
+    margin: 0 0 var(--space-sm) var(--space-md);
+}
+
+/* "Add section" belongs to the whole subject, so a line above sets it apart from the last section. */
+.admin-tree>.admin-add {
+    margin-top: var(--space-md);
+    padding-top: var(--space-sm);
+    border-top: 1px solid var(--color-border);
+}
+
+.admin-add-form input {
+    margin-bottom: var(--space-xs);
+}
+
+.admin-add-actions {
+    display: flex;
+    gap: var(--space-xs);
+}
+
+/* The global rule makes submit buttons full width with large padding, so this one matches the small buttons beside it. */
+.admin-add-form button[type="submit"] {
+    width: auto;
+    padding: var(--space-xs) var(--space-md);
+    font-size: 0.875rem;
+}
+
+.admin-add-form .form-message {
+    min-height: 0;
+    margin: var(--space-xs) 0 0;
+}
+
+/* A section or topic that has just been added flashes, so it is easy to find. */
+.admin-tree summary.is-flash,
+.admin-tree .admin-lesson-link.is-flash {
+    border-radius: calc(var(--radius) - 4px);
+    animation: row-flash 1.4s ease;
 }
 
 .badge-muted {
@@ -1339,6 +1433,7 @@ textarea[aria-invalid="true"] {
 }
 
 @keyframes row-flash {
+
     0%,
     35% {
         border-color: var(--color-primary);
@@ -1360,6 +1455,12 @@ textarea[aria-invalid="true"] {
     .admin-video.is-flash {
         animation: none;
         border-color: var(--color-primary);
+        background: var(--tone-blue-bg);
+    }
+
+    .admin-tree summary.is-flash,
+    .admin-tree .admin-lesson-link.is-flash {
+        animation: none;
         background: var(--tone-blue-bg);
     }
 }
