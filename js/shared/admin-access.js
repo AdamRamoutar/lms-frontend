@@ -70,8 +70,9 @@ function scrollToElement(element) {
 }
 
 // A short message that floats over the page, so it can be seen without scrolling.
-// A success fades by itself. An error stays until it is dismissed, because it needs to be read.
-function showToast(text, kind = 'success') {
+// A success fades by itself. An error stays until it is dismissed, because it needs to be read (and its link clicked).
+// link is optional, as { text, href }. It opens in a new tab, so nothing typed on this page is lost.
+function showToast(text, kind = 'success', link = null) {
     let region = document.querySelector('.toast-region');
 
     if (!region) {
@@ -86,6 +87,15 @@ function showToast(text, kind = 'success') {
 
     const message = document.createElement('span');
     message.textContent = text;
+
+    if (link) {
+        const anchor = document.createElement('a');
+        anchor.href = link.href;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        anchor.textContent = link.text;
+        message.append(' ', anchor);
+    }
 
     const close = document.createElement('button');
     close.type = 'button';
@@ -152,4 +162,3 @@ function showItemNotice(owner, target, text, kind = 'info') {
         document.addEventListener('pointerdown', handler);
     }
 }
-

@@ -9,8 +9,12 @@ const mainArea = document.querySelector('.course-main');
 history.scrollRestoration = 'manual';
 
 const TITLE_MAX_LENGTH = 255;
+const VIDEO_LINK_MAX_LENGTH = 2048;
 
-// The subject's whole structure, loaded once. Choosing a lesson only changes the highlight and the right-hand side.
+// The part of the address for each kind of item in the tree, as in /admin/modules/3 or /admin/lessons/12.
+const ROUTE_SEGMENTS = { module: 'modules', topic: 'topics', lesson: 'lessons' };
+
+// The subject's whole structure, as the server last sent it. The tree on the page is always drawn from this.
 let currentTree = null;
 
 // The lesson in the editor, as the server last saved it, and whether a save is in progress.
@@ -20,7 +24,7 @@ let isSavingLesson = false;
 // Asks the open editor whether it has changes that aren't saved yet. Replaced each time an editor opens.
 let editorHasChanges = () => false;
 
-// The address the page is showing, so Back and Forward can be undone if the student decides not to leave.
+// The address the page is showing, so Back and Forward can be undone if the admin decides not to leave.
 let shownAddress = window.location.href;
 
 // Counts lesson loads, so a slow answer for an earlier lesson can't draw over a later one.
@@ -29,12 +33,25 @@ let latestLessonRequest = 0;
 // Whether the tree shows its editing controls. Off by default, so browsing the tree stays uncluttered.
 let isEditingStructure = false;
 
-// Closes whichever Add form is open, so only one is open at a time. Set by the form that opened last.
-let closeOpenAddForm = null;
+// Closes whichever inline form (Add or Rename) is open, so only one is open at a time.
+let closeOpenForm = null;
 
-// Holds the tree, under the subject picker. Only this part is redrawn, so the picker keeps its choice.
+// The ⋯ menu that is open, if any: its wrapper (to tell inside clicks from outside ones) and how to close it.
+let openMenu = null;
+
+// True while a move or a delete is on its way, so a second click can't start another one.
+let isTreeBusy = false;
+
+// Holds the tree, under the subject picker and the switch. Only this part is redrawn, so they are never rebuilt.
 const treeContainer = document.createElement('div');
 treeContainer.className = 'admin-tree';
+
+// The Edit structure switch. Kept so focus has somewhere to go when the item it was on is deleted.
+let structureToggle = null;
+
+// The delete confirmation, created the first time it is needed, and the button that opened it.
+let deleteDialog = null;
+let deleteReturnFocus = null;
 
 // ---------- Small helpers ----------
 
@@ -55,6 +72,24 @@ function createBadge(text, className) {
 
 function formatDate(value) {
     return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+// "1 video", "3 videos".
+function countText(count, singular, plural = `${singular}s`) {
+    return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function capitalize(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// The word for each kind of item, as an admin reads it. Sections are called modules in CAPE, so that word comes from the level.
+function getItemWord(kind) {
+    if (kind === 'module') {
+        return getLevelDetails(currentTree.level_name).moduleLabel.toLowerCase();
+    }
+
+    return kind === 'topic' ? 'topic' : 'lesson';
 }
 
 function findLesson(tree, lessonId) {
@@ -88,7 +123,66 @@ function describeAdminFailure(status, data) {
     return 'Sorry, we could not save that. Please try again.';
 }
 
-// ---------- The panel ----------
+function createTextInput(label, placeholder, maxLength) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.placeholder = placeholder;
+    input.maxLength = maxLength;
+    input.setAttribute('aria-label', label);
+    return input;
+}
+
+function createButton(text, className, type = 'button') {
+    const button = document.createElement('button');
+    button.type = type;
+    button.className = className;
+    button.textContent = text;
+    return button;
+}
+
+function createEmptyNote(text) {
+    const note = document.createElement('p');
+    note.className = 'admin-empty';
+    note.textContent = text;
+    return note;
+}
+
+// The login page's address, with this exact page (subject and lesson included) as the place to come back to.
+// The login page only follows a "next" that is a plain page of this site, and this one is.
+function getLoginAddress() {
+    const currentPage = window.location.pathname.split('/').pop() + window.location.search;
+
+    return `login.html?${new URLSearchParams({ next: currentPage })}`;
+}
+
+// The link that goes with every "session expired" message. It opens in a new tab, so nothing typed on this page is lost.
+const LOGIN_LINK_TEXT = 'Log in in a new tab';
+
+function createLoginLink() {
+    const link = document.createElement('a');
+    link.href = getLoginAddress();
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = LOGIN_LINK_TEXT;
+    return link;
+}
+
+// Says the login has run out, under the button that was pressed and in a floating message, both with a login link.
+function describeExpiredSession(target, buttonName) {
+    clearToken();
+    target.textContent = 'Your session has expired. ';
+    target.append(createLoginLink(), `, then press ${buttonName} again. Your changes are still here.`);
+    showToast(`Your session has expired. Log in, then press ${buttonName} again.`, 'error', { text: LOGIN_LINK_TEXT, href: getLoginAddress() });
+}
+
+// A tree button has no message line of its own, so an expired login is reported in a floating message only.
+function reportExpiredInTree() {
+    clearToken();
+    showToast('Your session has expired. Log in, then try again.', 'error', { text: LOGIN_LINK_TEXT, href: getLoginAddress() });
+}
+
+// ---------- The panel: subject picker ----------
 
 // A subject picker, grouped by level.
 function createSubjectPicker(subjects, selectedId) {
@@ -142,40 +236,233 @@ function createSubjectPicker(subjects, selectedId) {
     return field;
 }
 
-function createLessonItem(tree, lesson) {
+// ---------- The panel: building the tree ----------
+
+// Everything the tree's buttons need to know about one item: its kind, id and title, the object itself,
+// the array in currentTree that holds it (so it can be moved or removed in place), and its parent's key.
+function makeTreeItem(kind, ref, list, parentKey) {
+    return { kind, id: ref.id, title: ref.title, ref, list, key: `${kind}-${ref.id}`, parentKey };
+}
+
+// A small bin icon. It is drawn as an SVG so it takes the text colour, and it is built with createElementNS,
+// because SVG elements belong to their own namespace and createElement would make elements the browser can't draw.
+function createTrashIcon() {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(namespace, 'svg');
+
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '1em');
+    svg.setAttribute('height', '1em');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+
+    ['M4 7h16', 'M10 11v6', 'M14 11v6', 'M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12', 'M9 7V4h6v3'].forEach((shape) => {
+        const path = document.createElementNS(namespace, 'path');
+        path.setAttribute('d', shape);
+        svg.append(path);
+    });
+
+    return svg;
+}
+
+// A small icon button. The icon is hidden from screen readers, and the spoken name says what it does and to which item.
+function createIconButton(icon, label, action) {
+    const button = createButton('', 'admin-icon-button');
+    button.setAttribute('aria-label', label);
+    button.dataset.action = action;
+
+    if (typeof icon === 'string') {
+        const symbol = document.createElement('span');
+        symbol.setAttribute('aria-hidden', 'true');
+        symbol.textContent = icon;
+        button.append(symbol);
+    }
+    else {
+        button.append(icon);
+    }
+
+    return button;
+}
+
+// The up, down and delete icons at the end of a lesson's row while editing is on.
+// They fade in on hover, on keyboard focus and on the chosen lesson, so the list stays calm the rest of the time.
+// Lessons have no Rename here, because a lesson's title is changed in the editor, next to its notes.
+function createLessonActions(item, index, count) {
+    const row = document.createElement('div');
+    row.className = 'admin-lesson-actions';
+    row.dataset.for = item.key;
+
+    const upButton = createIconButton('↑', `Move ${item.title} up`, 'up');
+    const downButton = createIconButton('↓', `Move ${item.title} down`, 'down');
+    const deleteButton = createIconButton(createTrashIcon(), `Delete ${item.title}`, 'delete');
+    deleteButton.classList.add('is-danger');
+
+    // The ends of the list have nowhere further to go.
+    upButton.disabled = index === 0;
+    downButton.disabled = index === count - 1;
+
+    upButton.addEventListener('click', () => moveItem(item, 'up'));
+    downButton.addEventListener('click', () => moveItem(item, 'down'));
+    deleteButton.addEventListener('click', () => openDeleteDialog(item, deleteButton));
+
+    row.append(upButton, downButton, deleteButton);
+    return row;
+}
+
+// The ⋯ button on a section or topic, with its menu: Rename, Move up, Move down, Delete.
+// It works like the account menu in the header: a button that shows and hides a short list of buttons.
+// It sits beside the <details>, not inside it: a button inside the summary would also open and close the section,
+// and anything else inside a closed <details> is hidden.
+function createItemMenu(item, index, count) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'admin-item-menu';
+    wrapper.dataset.for = item.key;
+
+    const menu = document.createElement('div');
+    menu.className = 'admin-menu';
+    menu.id = `menu-${item.key}`;
+    menu.hidden = true;
+
+    const trigger = createIconButton('⋯', `Options for ${item.title}`, 'menu');
+    trigger.classList.add('admin-menu-trigger');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', menu.id);
+
+    function setOpen(open) {
+        if (open && openMenu && openMenu.wrapper !== wrapper) {
+            openMenu.close();
+        }
+
+        menu.hidden = !open;
+        trigger.setAttribute('aria-expanded', String(open));
+
+        // Every ⋯ button is in its own layer at the same height, and a later one would be drawn over this menu.
+        // The class lifts the open one above the rest.
+        wrapper.classList.toggle('is-open', open);
+
+        if (open) {
+            openMenu = { wrapper, close: () => setOpen(false) };
+        }
+        else if (openMenu?.wrapper === wrapper) {
+            openMenu = null;
+        }
+    }
+
+    const choices = [
+        { text: 'Rename', run: () => startRename(item, wrapper, trigger) },
+        { text: 'Move up', run: () => moveItem(item, 'up'), disabled: index === 0 },
+        { text: 'Move down', run: () => moveItem(item, 'down'), disabled: index === count - 1 },
+        { text: 'Delete', run: () => openDeleteDialog(item, trigger), danger: true }
+    ];
+
+    choices.forEach((choice) => {
+        const button = createButton(choice.text, choice.danger ? 'menu-item is-danger' : 'menu-item');
+        button.disabled = Boolean(choice.disabled);
+
+        button.addEventListener('click', () => {
+            setOpen(false);
+            choice.run();
+        });
+
+        menu.append(button);
+    });
+
+    trigger.addEventListener('click', () => setOpen(menu.hidden));
+
+    // Escape closes the menu and goes back to its button. stopPropagation keeps the phone drawer open.
+    wrapper.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !menu.hidden) {
+            event.stopPropagation();
+            setOpen(false);
+            trigger.focus();
+        }
+    });
+
+    // Tabbing out of the menu closes it. A null relatedTarget means focus left the window, which isn't a reason to close.
+    wrapper.addEventListener('focusout', (event) => {
+        if (event.relatedTarget !== null && !wrapper.contains(event.relatedTarget)) {
+            setOpen(false);
+        }
+    });
+
+    wrapper.append(trigger, menu);
+    return wrapper;
+}
+
+// What a lesson holds, in a few words, for the line under its title: "notes, 2 videos", "1 video" or "empty".
+// An empty lesson is easy to miss, so it says so.
+function describeLessonContent(lesson) {
+    const parts = [];
+
+    if (lesson.has_notes) {
+        parts.push('notes');
+    }
+
+    if (lesson.video_count > 0) {
+        parts.push(countText(lesson.video_count, 'video'));
+    }
+
+    return parts.length > 0 ? parts.join(', ') : 'empty';
+}
+
+// One lesson in the tree, on two lines: its title, then its status and what it holds, such as "Draft · 2 videos".
+// The title gets the full width, so nothing squeezes it. While editing, the icons sit at the end of the second line.
+function createLessonItem(tree, topic, lesson, index) {
     const item = document.createElement('li');
+    item.className = 'admin-lesson-row';
 
     const link = document.createElement('a');
     link.className = 'admin-lesson-link';
     link.href = `admin-content.html?subject=${tree.id}&lesson=${lesson.id}`;
     link.dataset.lessonId = lesson.id;
+    link.dataset.key = `lesson-${lesson.id}`;
 
+    // A long title is cut to two lines. The title attribute shows it in full on hover, and screen readers read it all anyway.
     const title = document.createElement('span');
+    title.className = 'admin-lesson-title';
     title.textContent = lesson.title;
+    title.title = lesson.title;
 
-    const badges = document.createElement('span');
-    badges.className = 'admin-badges';
+    const meta = document.createElement('span');
+    meta.className = 'admin-lesson-meta';
 
-    // A lesson with nothing in it is easy to miss, so it says so.
-    if (!lesson.has_notes && lesson.video_count === 0) {
-        badges.append(createBadge('Empty', 'badge-muted'));
+    const status = document.createElement('span');
+    status.className = lesson.is_published ? 'admin-lesson-status is-live' : 'admin-lesson-status is-draft';
+    status.textContent = lesson.is_published ? 'Live' : 'Draft';
+
+    meta.append(status, ` · ${describeLessonContent(lesson)}`);
+    link.append(title, meta);
+    item.append(link);
+
+    if (isEditingStructure) {
+        const treeItem = makeTreeItem('lesson', lesson, topic.lessons, `topic-${topic.id}`);
+        item.append(createLessonActions(treeItem, index, topic.lessons.length));
     }
 
-    badges.append(lesson.is_published ? createBadge('Live', 'badge-live') : createBadge('Draft', 'badge-draft'));
-
-    link.append(title, badges);
-    item.append(link);
     return item;
 }
 
-function createEmptyNote(text) {
-    const note = document.createElement('p');
-    note.className = 'admin-empty';
-    note.textContent = text;
-    return note;
+// A section or topic is a <details> inside a small wrapper. While editing, the ⋯ menu goes in the wrapper, beside the <details>
+// and not inside it: a closed <details> hides everything but its title, and the menu must show whether it is open or closed.
+function createTreeNode(details, className, treeItem, index, count) {
+    const node = document.createElement('div');
+    node.className = `admin-node ${className}`;
+    node.append(details);
+
+    if (treeItem) {
+        node.classList.add('has-menu');
+        node.append(createItemMenu(treeItem, index, count));
+    }
+
+    return node;
 }
 
-function createTopic(tree, topic, index) {
+function createTopic(tree, moduleRow, topic, index) {
     const details = document.createElement('details');
     details.className = 'admin-topic';
     details.dataset.key = `topic-${topic.id}`;
@@ -190,7 +477,7 @@ function createTopic(tree, topic, index) {
     else {
         const list = document.createElement('ul');
         list.className = 'admin-lessons';
-        list.append(...topic.lessons.map((lesson) => createLessonItem(tree, lesson)));
+        list.append(...topic.lessons.map((lesson, lessonIndex) => createLessonItem(tree, topic, lesson, lessonIndex)));
         details.append(list);
     }
 
@@ -204,7 +491,8 @@ function createTopic(tree, topic, index) {
         }));
     }
 
-    return details;
+    const treeItem = isEditingStructure ? makeTreeItem('topic', topic, moduleRow.topics, `module-${moduleRow.id}`) : null;
+    return createTreeNode(details, 'admin-node-topic', treeItem, index, moduleRow.topics.length);
 }
 
 function createSection(tree, moduleRow, index, moduleLabel) {
@@ -221,7 +509,7 @@ function createSection(tree, moduleRow, index, moduleLabel) {
     }
 
     moduleRow.topics.forEach((topic, topicIndex) => {
-        details.append(createTopic(tree, topic, topicIndex));
+        details.append(createTopic(tree, moduleRow, topic, topicIndex));
     });
 
     if (isEditingStructure) {
@@ -234,7 +522,8 @@ function createSection(tree, moduleRow, index, moduleLabel) {
         }));
     }
 
-    return details;
+    const treeItem = isEditingStructure ? makeTreeItem('module', moduleRow, tree.modules, null) : null;
+    return createTreeNode(details, 'admin-node-section', treeItem, index, tree.modules.length);
 }
 
 function createTree(tree) {
@@ -258,29 +547,15 @@ function createTree(tree) {
     return parts;
 }
 
-// Replaces one lesson's entry in the panel, so a rename or a change of status shows straight away.
-function refreshLessonItem(lesson) {
-    const oldLink = panel.querySelector(`[data-lesson-id="${lesson.id}"]`);
-
-    if (!oldLink) {
-        return;
-    }
-
-    const newItem = createLessonItem(currentTree, lesson);
-
-    if (oldLink.hasAttribute('aria-current')) {
-        newItem.querySelector('a').setAttribute('aria-current', 'page');
-    }
-
-    oldLink.closest('li').replaceWith(newItem);
-}
+// ---------- The panel: drawing the tree ----------
 
 // Draws the tree from currentTree. Every change to the structure updates currentTree first, then calls this,
 // so the panel always matches the data. Open sections and topics, and the highlighted lesson, survive the redraw.
 function renderTree() {
+    // The redraw replaces every inline form and menu, so any reference to an old one is dropped.
+    closeOpenForm = null;
+    openMenu = null;
 
-    // The redraw replaces every Add form, so any reference to an old one is dropped.
-    closeOpenAddForm = null;
     const openKeys = new Set(
         [...treeContainer.querySelectorAll('details[open]')].map((details) => details.dataset.key)
     );
@@ -296,6 +571,9 @@ function renderTree() {
 
     treeContainer.replaceChildren(...parts);
 
+    // Lets the CSS keep room on a lesson's second line for its icons, only while they exist.
+    treeContainer.classList.toggle('is-editing', isEditingStructure);
+
     treeContainer.querySelectorAll('details').forEach((details) => {
         details.open = openKeys.has(details.dataset.key);
     });
@@ -307,6 +585,57 @@ function renderTree() {
     if (currentLink) {
         currentLink.setAttribute('aria-current', 'page');
     }
+
+    // With no lesson open, the right-hand side shows the subject's counts, and those change with the tree.
+    if (lessonId === null) {
+        showSubjectSummary(currentTree);
+    }
+}
+
+// The element that stands for an item in the tree: a section's or topic's title row, or a lesson's link.
+function findTreeElement(key) {
+    const element = treeContainer.querySelector(`[data-key="${key}"]`);
+
+    return element?.tagName === 'DETAILS' ? element.querySelector('summary') : element;
+}
+
+// Makes one element in the tree flash briefly and brings it into view, so a change is easy to spot.
+function flashInTree(element) {
+    if (!element) {
+        return;
+    }
+
+    element.classList.add('is-flash');
+    element.scrollIntoView({ block: 'nearest' });
+    setTimeout(() => element.classList.remove('is-flash'), 1500);
+}
+
+// After a redraw, opens whatever an item sits in, flashes it, and puts focus on it, because the button or form that had focus is gone.
+// The item itself stays as it was, open or closed, unless openItself asks for it: a new section or topic opens,
+// so its Add box is ready, but a renamed one stays closed if it was closed.
+function revealInTree(key, { openItself = false } = {}) {
+    const element = findTreeElement(key);
+
+    if (!element) {
+        return;
+    }
+
+    // A section's or topic's element is its summary, whose parent is its own <details>. A lesson's is its link.
+    const ownDetails = element.tagName === 'SUMMARY' ? element.parentElement : null;
+
+    if (ownDetails && openItself) {
+        ownDetails.open = true;
+    }
+
+    let details = (ownDetails ?? element).parentElement.closest('details');
+
+    while (details) {
+        details.open = true;
+        details = details.parentElement.closest('details');
+    }
+
+    flashInTree(element);
+    element.focus({ preventScroll: true });
 }
 
 // The button that turns the tree's editing controls on and off.
@@ -322,28 +651,31 @@ function createStructureToggle() {
         renderTree();
     });
 
+    structureToggle = button;
     return button;
 }
 
-// The "Add …" button at the end of a list in the tree. Pressing it opens a small form in its place.
-// The form sends the title to url. On success, the server's answer goes to onAdded, which updates currentTree and redraws.
-function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'admin-add';
+// ---------- The tree: inline title forms (Add and Rename) ----------
 
-    const openButton = createButton(`+ ${buttonText}`, 'admin-add-button');
+// A small form for typing a title, used by Add and Rename. Only one is open at a time.
+// send(title) makes the request. onSaved gets the server's answer. onClose puts back whatever the form replaced.
+function createTitleForm({ inputLabel, placeholder, initialValue = '', send, onSaved, onClose }) {
+    if (closeOpenForm) {
+        closeOpenForm();
+    }
 
     const form = document.createElement('form');
-    form.className = 'admin-add-form';
+    form.className = 'admin-title-form';
     form.noValidate = true;
-    form.hidden = true;
 
     const input = createTextInput(inputLabel, placeholder, TITLE_MAX_LENGTH);
+    input.value = initialValue;
+
     const saveButton = createButton('Save', 'button button-small', 'submit');
     const cancelButton = createButton('Cancel', 'button button-secondary button-small');
 
     const actions = document.createElement('div');
-    actions.className = 'admin-add-actions';
+    actions.className = 'admin-title-actions';
     actions.append(saveButton, cancelButton);
 
     const message = document.createElement('p');
@@ -351,31 +683,21 @@ function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
     message.setAttribute('role', 'status');
 
     form.append(input, actions, message);
-    wrapper.append(openButton, form);
 
     let isSaving = false;
 
     function close() {
         clearItemNotice(form, message);
-        input.value = '';
-        form.hidden = true;
-        openButton.hidden = false;
 
-        if (closeOpenAddForm === close) {
-            closeOpenAddForm = null;
-        }
-    }
-
-    function open() {
-        if (closeOpenAddForm) {
-            closeOpenAddForm();
+        if (closeOpenForm === close) {
+            closeOpenForm = null;
         }
 
-        closeOpenAddForm = close;
-        openButton.hidden = true;
-        form.hidden = false;
-        input.focus();
+        form.remove();
+        onClose();
     }
+
+    closeOpenForm = close;
 
     // Nothing can be typed or pressed twice while the request is on its way.
     function setBusy(busy) {
@@ -388,23 +710,17 @@ function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
 
     function fail(text) {
         showItemNotice(form, message, text, 'error');
-        showToast(`Not added. ${text}`, 'error');
+        showToast(`Not saved. ${text}`, 'error');
         input.focus();
     }
 
-    openButton.addEventListener('click', open);
-
-    cancelButton.addEventListener('click', () => {
-        close();
-        openButton.focus();
-    });
+    cancelButton.addEventListener('click', close);
 
     // Escape cancels. stopPropagation keeps the same key press from also closing the phone drawer.
     form.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && !isSaving) {
             event.stopPropagation();
             close();
-            openButton.focus();
         }
     });
 
@@ -428,10 +744,16 @@ function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
             return;
         }
 
+        // A rename that changes nothing has nothing to send.
+        if (initialValue !== '' && title === initialValue) {
+            close();
+            return;
+        }
+
         setBusy(true);
 
         try {
-            const { ok, status, data } = await sendAdminJson(url, 'POST', { title });
+            const { ok, status, data } = await send(title);
 
             if (status === 401) {
                 describeExpiredSession(message, 'Save');
@@ -443,7 +765,7 @@ function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
                 return;
             }
 
-            onAdded(data);
+            onSaved(data);
         }
         catch (err) {
             console.error(err);
@@ -457,50 +779,58 @@ function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
         }
     });
 
+    return {
+        element: form,
+        focus() {
+            input.focus();
+            input.select();
+        }
+    };
+}
+
+// The "Add …" button at the end of a list in the tree. Pressing it opens a title form in its place.
+function createAddForm({ buttonText, inputLabel, placeholder, url, onAdded }) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'admin-add';
+
+    const openButton = createButton(`+ ${buttonText}`, 'admin-add-button');
+
+    openButton.addEventListener('click', () => {
+        const titleForm = createTitleForm({
+            inputLabel,
+            placeholder,
+            send: (title) => sendAdminJson(url, 'POST', { title }),
+            onSaved: onAdded,
+            onClose: () => {
+                openButton.hidden = false;
+                openButton.focus();
+            }
+        });
+
+        openButton.hidden = true;
+        wrapper.append(titleForm.element);
+        titleForm.focus();
+    });
+
+    wrapper.append(openButton);
     return wrapper;
 }
 
-// Makes one element in the tree flash briefly and brings it into view, so a change is easy to spot.
-function flashInTree(element) {
-    element.classList.add('is-flash');
-    element.scrollIntoView({ block: 'nearest' });
-    setTimeout(() => element.classList.remove('is-flash'), 1500);
-}
+// ---------- The tree: adding ----------
 
-// After a redraw, opens one section or topic and whatever it sits in, brings it into view, flashes it,
-// and puts focus on it, because the form that had focus is gone.
-function revealInTree(key) {
-    const details = treeContainer.querySelector(`[data-key="${key}"]`);
-
-    if (!details) {
-        return;
-    }
-
-    let current = details;
-
-    while (current) {
-        current.open = true;
-        current = current.parentElement.closest('details');
-    }
-
-    const summary = details.querySelector('summary');
-    flashInTree(summary);
-    summary.focus({ preventScroll: true });
-}
-
+// The create routes send back less than the tree route, so the parts a new item can't have yet are filled in here.
 function handleSectionAdded(created) {
-    const { moduleLabel } = getLevelDetails(currentTree.level_name);
-
     currentTree.modules.push({ ...created, topics: [] });
     renderTree();
-    revealInTree(`module-${created.id}`);
-    showToast(`${moduleLabel} "${created.title}" added.`);
+    revealInTree(`module-${created.id}`, { openItself: true });
+    showToast(`${capitalize(getItemWord('module'))} "${created.title}" added.`);
 }
 
+// moduleRow is the same object that sits inside currentTree, so adding to its list changes currentTree.
 function handleTopicAdded(moduleRow, created) {
     moduleRow.topics.push({ ...created, module_id: moduleRow.id, lessons: [] });
     renderTree();
-    revealInTree(`topic-${created.id}`);
+    revealInTree(`topic-${created.id}`, { openItself: true });
     showToast(`Topic "${created.title}" added.`);
 }
 
@@ -515,13 +845,7 @@ function handleLessonAdded(topic, created) {
     );
 
     if (!wantsToLeave) {
-        const newLink = treeContainer.querySelector(`[data-lesson-id="${created.id}"]`);
-
-        if (newLink) {
-            flashInTree(newLink);
-            newLink.focus({ preventScroll: true });
-        }
-
+        revealInTree(`lesson-${created.id}`);
         showToast(`Lesson "${created.title}" added as a draft. Your unsaved changes are still here.`);
         return;
     }
@@ -529,6 +853,469 @@ function handleLessonAdded(topic, created) {
     showToast(`Lesson "${created.title}" added as a draft.`);
     window.history.pushState(null, '', `admin-content.html?subject=${currentTree.id}&lesson=${created.id}`);
     selectLesson(created.id);
+}
+
+// ---------- The tree: renaming (sections and topics) ----------
+
+// Opens a title form under the section's or topic's title, with its current title in it.
+// The ⋯ menu is hidden while the form is open, and focus goes back to it when the form closes.
+function startRename(item, menuWrapper, trigger) {
+    // The menu sits beside the <details>, in the same wrapper.
+    const details = menuWrapper.parentElement.querySelector(':scope > details');
+    const summary = details.querySelector(':scope > summary');
+
+    const titleForm = createTitleForm({
+        inputLabel: `New title for ${item.title}`,
+        placeholder: `${capitalize(getItemWord(item.kind))} title`,
+        initialValue: item.title,
+        send: (title) => sendAdminJson(`${API_URL}/admin/${ROUTE_SEGMENTS[item.kind]}/${item.id}`, 'PATCH', { title }),
+        onSaved: (updated) => handleRenamed(item, updated),
+        onClose: () => {
+            menuWrapper.hidden = false;
+            trigger.focus();
+        }
+    });
+
+    // The form goes right under the title, and nothing opens by itself. A closed <details> shows only its title and hides
+    // anything inside it, so there the form goes just after the <details>. An open one shows its contents, so there the form
+    // goes inside, straight after the title, and not below the whole list.
+    menuWrapper.hidden = true;
+
+    if (details.open) {
+        summary.after(titleForm.element);
+    }
+    else {
+        details.after(titleForm.element);
+    }
+
+    titleForm.focus();
+}
+
+function handleRenamed(item, updated) {
+    item.ref.title = updated.title;
+    renderTree();
+    revealInTree(item.key);
+
+    // The editor shows the topic's name among the lesson's facts, so it follows a rename.
+    if (item.kind === 'topic') {
+        document.querySelectorAll(`[data-editor-topic-id="${item.id}"]`).forEach((element) => {
+            element.textContent = updated.title;
+        });
+    }
+
+    showToast(`Renamed to "${updated.title}".`);
+}
+
+// ---------- The tree: moving ----------
+
+// Puts the items of one list into the order the server sent, keeping the same objects, so sections keep their topics
+// and topics keep their lessons. Returns false if the server's list doesn't match this one, which means the list
+// was changed somewhere else in the meantime.
+function applyNewOrder(list, rows) {
+    const byId = new Map(list.map((entry) => [entry.id, entry]));
+
+    if (rows.length !== list.length || rows.some((row) => !byId.has(row.id))) {
+        return false;
+    }
+
+    const reordered = rows.map((row) => Object.assign(byId.get(row.id), row));
+    list.splice(0, list.length, ...reordered);
+    return true;
+}
+
+// The element that slides when an item moves: a section's or topic's wrapper (so its ⋯ button moves with it),
+// or a lesson's whole row. closest() finds the nearest of the two above the keyed element.
+function getSlideTarget(key) {
+    const element = treeContainer.querySelector(`[data-key="${key}"]`);
+
+    return element?.closest('li, .admin-node') ?? element;
+}
+
+// Where each item of a list sits on the screen right now, by key, so a move can slide from the old places to the new ones.
+function measureList(item) {
+    return new Map(item.list.map((entry) => {
+        const key = `${item.kind}-${entry.id}`;
+        return [key, getSlideTarget(key)?.getBoundingClientRect().top];
+    }));
+}
+
+// The same idea as the video list: after the redraw, each item starts where it was and slides to where it is now.
+// "before" holds the old places, measured before the tree was redrawn. Reduced motion means no slide.
+function showTreeMove(before) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return;
+    }
+
+    before.forEach((oldTop, key) => {
+        const target = getSlideTarget(key);
+
+        if (!target || oldTop === undefined) {
+            return;
+        }
+
+        const distance = oldTop - target.getBoundingClientRect().top;
+
+        if (distance !== 0) {
+            target.animate(
+                [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
+                { duration: 300, easing: 'ease' }
+            );
+        }
+    });
+}
+
+// After a move, focus goes back to where the admin was: a lesson's arrow (or the nearest one that still works),
+// or a section's or topic's ⋯ button, since its menu closed when the choice was made.
+function focusAfterMove(item, direction) {
+    const controls = treeContainer.querySelector(`[data-for="${item.key}"]`);
+
+    if (!controls) {
+        return;
+    }
+
+    const order = item.kind === 'lesson'
+        ? (direction === 'up' ? ['up', 'down', 'delete'] : ['down', 'up', 'delete'])
+        : ['menu'];
+
+    const button = order
+        .map((action) => controls.querySelector(`[data-action="${action}"]`))
+        .find((candidate) => candidate && !candidate.disabled);
+
+    button?.focus({ preventScroll: true });
+    flashInTree(findTreeElement(item.key));
+}
+
+async function moveItem(item, direction) {
+    if (isTreeBusy) {
+        return;
+    }
+
+    isTreeBusy = true;
+
+    try {
+        const { ok, status, data } = await sendAdminJson(
+            `${API_URL}/admin/${ROUTE_SEGMENTS[item.kind]}/${item.id}/move`,
+            'POST',
+            { direction }
+        );
+
+        if (status === 401) {
+            reportExpiredInTree();
+            return;
+        }
+
+        if (!ok) {
+            showToast(`Not moved. ${describeAdminFailure(status, data)}`, 'error');
+            return;
+        }
+
+        // Measured before anything changes on the screen, so the slide starts from where the items really were.
+        const before = measureList(item);
+
+        if (!applyNewOrder(item.list, data)) {
+            showToast('This list was changed somewhere else. Reload the page to see the current order.', 'error');
+            return;
+        }
+
+        renderTree();
+        showTreeMove(before);
+        focusAfterMove(item, direction);
+
+        const position = item.list.indexOf(item.ref) + 1;
+        showToast(`Moved to position ${position} of ${item.list.length}.`);
+    }
+    catch (err) {
+        console.error(err);
+        showToast('Not moved. Sorry, we could not reach the server. Please try again.', 'error');
+    }
+    finally {
+        isTreeBusy = false;
+    }
+}
+
+// ---------- The tree: deleting ----------
+
+// The delete confirmation is a native <dialog>, which keeps keyboard focus inside it while it is open.
+function getDeleteDialog() {
+    if (deleteDialog) {
+        return deleteDialog;
+    }
+
+    deleteDialog = document.createElement('dialog');
+    deleteDialog.className = 'admin-dialog';
+    deleteDialog.setAttribute('aria-labelledby', 'delete-dialog-title');
+
+    // Escape closes a dialog by itself. While a delete is on its way it stays open, so the answer has somewhere to go.
+    deleteDialog.addEventListener('cancel', (event) => {
+        if (isTreeBusy) {
+            event.preventDefault();
+        }
+    });
+
+    // The same Escape press must not also close the phone drawer behind the dialog.
+    deleteDialog.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+        }
+    });
+
+    // Focus goes back to the button that opened the dialog, if that button is still on the page.
+    deleteDialog.addEventListener('close', () => {
+        if (deleteReturnFocus?.isConnected) {
+            deleteReturnFocus.focus({ preventScroll: true });
+        }
+
+        deleteReturnFocus = null;
+    });
+
+    document.body.append(deleteDialog);
+    return deleteDialog;
+}
+
+// Whether an item is, or contains, a given lesson.
+function containsLesson(item, lessonId) {
+    if (item.kind === 'lesson') {
+        return item.id === lessonId;
+    }
+
+    if (item.kind === 'topic') {
+        return item.ref.lessons.some((lesson) => lesson.id === lessonId);
+    }
+
+    return item.ref.topics.some((topic) => topic.lessons.some((lesson) => lesson.id === lessonId));
+}
+
+// What deleting an item would take with it, as lines for the confirmation. The counts come from the impact routes.
+function describeLosses(kind, impact) {
+    if (kind === 'lesson') {
+        return [
+            countText(impact.video_count, 'video'),
+            `Completed marks from ${countText(impact.students_completed, 'student')}`
+        ];
+    }
+
+    const lines = [];
+
+    if (kind === 'module') {
+        lines.push(countText(impact.topic_count, 'topic'));
+    }
+
+    lines.push(
+        countText(impact.lesson_count, 'lesson'),
+        countText(impact.video_count, 'video'),
+        `Progress for ${countText(impact.students_affected, 'student')}`
+    );
+
+    return lines;
+}
+
+// Asks the server what would be lost, shows it, and deletes only after the admin confirms.
+// The page can refuse early when it already knows the answer, but the server checks again and its answer is the one that counts.
+async function openDeleteDialog(item, opener) {
+    if (isTreeBusy) {
+        return;
+    }
+
+    const dialog = getDeleteDialog();
+    const word = getItemWord(item.kind);
+    const url = `${API_URL}/admin/${ROUTE_SEGMENTS[item.kind]}/${item.id}`;
+
+    const heading = document.createElement('h2');
+    heading.id = 'delete-dialog-title';
+    heading.textContent = `Delete ${word} "${item.title}"?`;
+
+    const status = document.createElement('p');
+    status.textContent = 'Checking what would be deleted...';
+
+    const cancelButton = createButton('Cancel', 'button button-secondary');
+    cancelButton.addEventListener('click', () => dialog.close());
+
+    const actions = document.createElement('div');
+    actions.className = 'admin-dialog-actions';
+    actions.append(cancelButton);
+
+    dialog.dataset.for = item.key;
+    dialog.replaceChildren(heading, status, actions);
+    deleteReturnFocus = opener;
+    dialog.showModal();
+    cancelButton.focus();
+
+    let impact;
+
+    try {
+        impact = await fetchAdminJson(`${url}/impact`);
+    }
+    catch (err) {
+        console.error(err);
+
+        if (!dialog.open || dialog.dataset.for !== item.key) {
+            return;
+        }
+
+        if (err.status === 401) {
+            describeExpiredSession(status, 'Delete');
+        }
+        else if (err.status === 404) {
+            status.textContent = `This ${word} no longer exists. Reload the page to see the current list.`;
+        }
+        else {
+            status.textContent = 'Sorry, we could not check what would be deleted. Please try again.';
+        }
+
+        cancelButton.textContent = 'Close';
+        return;
+    }
+
+    // The admin closed the dialog, or opened another one, while the counts were loading.
+    if (!dialog.open || dialog.dataset.for !== item.key) {
+        return;
+    }
+
+    const liveCount = item.kind === 'lesson' ? (impact.is_published ? 1 : 0) : impact.live_lesson_count;
+
+    if (liveCount > 0) {
+        status.textContent = item.kind === 'lesson'
+            ? 'This lesson is live. Unpublish it first, then delete it.'
+            : `This ${word} has ${countText(liveCount, 'live lesson')}. Unpublish ${liveCount === 1 ? 'it' : 'them'} first, then delete the ${word}.`;
+        cancelButton.textContent = 'Close';
+        return;
+    }
+
+    const students = item.kind === 'lesson' ? impact.students_completed : impact.students_affected;
+    const openLessonId = readPositiveParam('lesson');
+    const closesEditor = openLessonId !== null && containsLesson(item, openLessonId);
+
+    const intro = document.createElement('p');
+    intro.textContent = 'This permanently deletes:';
+
+    const losses = document.createElement('ul');
+    losses.className = 'admin-dialog-list';
+    losses.append(...describeLosses(item.kind, impact).map((line) => {
+        const entry = document.createElement('li');
+        entry.textContent = line;
+        return entry;
+    }));
+
+    const warning = document.createElement('p');
+    warning.textContent = 'This can\'t be undone.';
+
+    if (closesEditor) {
+        warning.textContent += editorHasChanges()
+            ? ' The lesson open in the editor is part of this and will close. Its unsaved changes will be lost.'
+            : ' The lesson open in the editor is part of this and will close.';
+    }
+
+    const form = document.createElement('form');
+    form.noValidate = true;
+
+    // Losing students' progress is the costliest mistake, so it takes typing the title, and not just one click.
+    let confirmInput = null;
+
+    if (students > 0) {
+        const label = document.createElement('label');
+        label.htmlFor = 'delete-confirm';
+        label.textContent = `Type "${item.title}" to confirm`;
+
+        confirmInput = document.createElement('input');
+        confirmInput.type = 'text';
+        confirmInput.id = 'delete-confirm';
+        confirmInput.autocomplete = 'off';
+
+        form.append(label, confirmInput);
+    }
+
+    const message = document.createElement('p');
+    message.className = 'form-message';
+    message.setAttribute('role', 'alert');
+
+    const deleteButton = createButton(`Delete ${word}`, 'button button-delete', 'submit');
+    actions.append(deleteButton);
+    form.append(message, actions);
+
+    dialog.replaceChildren(heading, intro, losses, warning, form);
+
+    // The safe choice gets focus: the confirmation box if there is one, otherwise Cancel, never Delete.
+    (confirmInput ?? cancelButton).focus();
+
+    confirmInput?.addEventListener('input', () => {
+        confirmInput.removeAttribute('aria-invalid');
+        message.textContent = '';
+    });
+
+    function setBusy(busy) {
+        isTreeBusy = busy;
+        deleteButton.disabled = busy;
+        cancelButton.disabled = busy;
+        deleteButton.textContent = busy ? 'Deleting...' : `Delete ${word}`;
+    }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
+        if (isTreeBusy) {
+            return;
+        }
+
+        if (confirmInput && confirmInput.value.trim() !== item.title) {
+            confirmInput.setAttribute('aria-invalid', 'true');
+            message.textContent = 'Type the title exactly as shown to confirm.';
+            confirmInput.focus();
+            return;
+        }
+
+        setBusy(true);
+
+        try {
+            const { ok, status: responseStatus, data } = await sendAdminJson(url, 'DELETE');
+
+            if (responseStatus === 401) {
+                describeExpiredSession(message, 'Delete');
+                return;
+            }
+
+            if (!ok) {
+                message.textContent = describeAdminFailure(responseStatus, data);
+                return;
+            }
+
+            // The button that opened the dialog is about to disappear, so handleDeleted decides where focus goes.
+            deleteReturnFocus = null;
+            setBusy(false);
+            dialog.close();
+            handleDeleted(item, closesEditor);
+        }
+        catch (err) {
+            console.error(err);
+            message.textContent = 'Sorry, we could not reach the server. Please try again.';
+        }
+        finally {
+            if (dialog.open) {
+                setBusy(false);
+            }
+        }
+    });
+}
+
+function handleDeleted(item, closesEditor) {
+    const index = item.list.indexOf(item.ref);
+
+    if (index !== -1) {
+        item.list.splice(index, 1);
+    }
+
+    // The deleted lesson, or the one inside what was deleted, can't stay in the editor.
+    if (closesEditor) {
+        window.history.pushState(null, '', `admin-content.html?subject=${currentTree.id}`);
+        selectLesson(null);
+    }
+
+    renderTree();
+
+    // Focus goes to the parent's title row, or to the switch when a whole section was deleted.
+    const parent = item.parentKey ? findTreeElement(item.parentKey) : null;
+    (parent ?? structureToggle).focus({ preventScroll: true });
+
+    showToast(`${capitalize(getItemWord(item.kind))} "${item.title}" deleted.`);
 }
 
 // ---------- The right-hand side: the subject ----------
@@ -551,10 +1338,10 @@ function showSubjectSummary(tree) {
     stats.className = 'course-stats';
 
     [
-        `${tree.modules.length} ${moduleLabel.toLowerCase()}${tree.modules.length === 1 ? '' : 's'}`,
-        `${topics.length} ${topics.length === 1 ? 'topic' : 'topics'}`,
+        countText(tree.modules.length, moduleLabel.toLowerCase()),
+        countText(topics.length, 'topic'),
         `${live} live`,
-        `${drafts} ${drafts === 1 ? 'draft' : 'drafts'}`
+        countText(drafts, 'draft')
     ].forEach((text) => {
         const item = document.createElement('li');
         item.textContent = text;
@@ -569,8 +1356,6 @@ function showSubjectSummary(tree) {
 
 // ---------- Video helpers ----------
 
-const VIDEO_LINK_MAX_LENGTH = 2048;
-
 // A web address starting with http:// or https://, the only kind of video link the server accepts.
 function isWebAddress(value) {
     if (!/^https?:\/\//i.test(value)) {
@@ -584,39 +1369,6 @@ function isWebAddress(value) {
     catch {
         return false;
     }
-}
-
-function createTextInput(label, placeholder, maxLength) {
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.autocomplete = 'off';
-    input.placeholder = placeholder;
-    input.maxLength = maxLength;
-    input.setAttribute('aria-label', label);
-    return input;
-}
-
-function createButton(text, className, type = 'button') {
-    const button = document.createElement('button');
-    button.type = type;
-    button.className = className;
-    button.textContent = text;
-    return button;
-}
-
-// Says the login has run out, with a link that opens the login page in a new tab, so that typing isn't lost.
-function describeExpiredSession(target, buttonName) {
-    clearToken();
-    target.textContent = 'Your session has expired. ';
-
-    const link = document.createElement('a');
-    link.href = `login.html?${new URLSearchParams({ next: 'admin.html' })}`;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = 'Log in in a new tab';
-
-    target.append(link, `, then press ${buttonName} again. Your changes are still here.`);
-    showToast('Your session has expired. Log in again in a new tab, then press the button again.', 'error');
 }
 
 // The list of a lesson's videos, with adding, renaming, moving and removing. Each change is saved to the server at once.
@@ -696,27 +1448,6 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         showToast(`${label}: ${text}`, 'error');
     }
 
-    function describeFailure(status, body) {
-        if (status === 409 && body.code === 'LESSON_WOULD_BE_EMPTY') {
-            return body.error;
-        }
-
-        if (status === 404 && body.error) {
-            return `${body.error} Reload the page to see the current list.`;
-        }
-
-        if (status === 403) {
-            return 'You no longer have access to this.';
-        }
-
-        if (status === 400 && body.error) {
-            return body.error;
-        }
-
-        return 'Sorry, we could not save that. Please try again.';
-    }
-
-
     // Runs one change, and only one at a time. Returns what the server sent back, or false if nothing was saved.
     async function run({ label, owner, target, buttonName, work }) {
         if (isBusy) {
@@ -738,7 +1469,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
             }
 
             if (!ok) {
-                fail(owner, target, label, describeFailure(status, data));
+                fail(owner, target, label, describeAdminFailure(status, data));
                 return false;
             }
 
@@ -1227,8 +1958,10 @@ function showLessonEditor(lesson) {
     const videosValue = document.createElement('dd');
     videosValue.textContent = String(videoCount);
 
+    // Marked with the topic's id, so renaming the topic in the tree updates it here too.
     const topicValue = document.createElement('dd');
     topicValue.textContent = lesson.topic_title;
+    topicValue.dataset.editorTopicId = lesson.topic_id;
 
     const facts = document.createElement('dl');
     facts.className = 'admin-facts';
@@ -1239,9 +1972,29 @@ function showLessonEditor(lesson) {
         facts.append(term, valueElement);
     });
 
-    const note = document.createElement('p');
-    note.className = 'admin-empty';
-    note.textContent = 'Deleting comes in the next stage.';
+    // ----- Deleting -----
+
+    const deleteSection = document.createElement('section');
+    deleteSection.className = 'admin-danger-zone';
+
+    const deleteHeading = document.createElement('h2');
+    deleteHeading.textContent = 'Delete lesson';
+
+    const deleteText = document.createElement('p');
+    deleteText.textContent = 'Removes this lesson, its videos and every student\'s completed mark for it. A live lesson must be unpublished first.';
+
+    const deleteButton = createButton('Delete lesson', 'button button-secondary button-danger');
+
+    // The same confirmation as the tree's Delete button, so the rules and the warning are written once.
+    deleteButton.addEventListener('click', () => {
+        const found = findLesson(currentTree, lesson.id);
+
+        if (found) {
+            openDeleteDialog(makeTreeItem('lesson', found.lesson, found.topic.lessons, `topic-${found.topic.id}`), deleteButton);
+        }
+    });
+
+    deleteSection.append(deleteHeading, deleteText, deleteButton);
 
     // ----- Changes, and what the page says about them -----
 
@@ -1334,7 +2087,7 @@ function showLessonEditor(lesson) {
         showToast(`Not saved. ${text}`, 'error');
     }
 
-    // Brings the form and the panel in line with what the server kept.
+    // Brings the form and the tree in line with what the server kept.
     function applySaved(updated) {
         clearStatusMessage();
 
@@ -1361,7 +2114,7 @@ function showLessonEditor(lesson) {
             found.lesson.is_free = updated.is_free;
             found.lesson.has_notes = savedLesson.notes.trim() !== '';
             found.lesson.updated_at = updated.updated_at;
-            refreshLessonItem(found.lesson);
+            renderTree();
         }
 
         refreshState();
@@ -1486,7 +2239,7 @@ function showLessonEditor(lesson) {
         if (found) {
             found.lesson.is_published = updated.is_published;
             found.lesson.updated_at = updated.updated_at;
-            refreshLessonItem(found.lesson);
+            renderTree();
         }
 
         const text = isLive
@@ -1584,7 +2337,7 @@ function showLessonEditor(lesson) {
         }
     }
 
-    // Brings everything that depends on the videos in line: the count, the panel's markers, and the publishing checklist.
+    // Brings everything that depends on the videos in line: the count, the tree's markers, and the publishing checklist.
     const videoManager = createVideoManager(lesson.id, lesson.videos, (updatedVideos) => {
         videoCount = updatedVideos.length;
         videosValue.textContent = String(videoCount);
@@ -1593,7 +2346,7 @@ function showLessonEditor(lesson) {
 
         if (found) {
             found.lesson.video_count = videoCount;
-            refreshLessonItem(found.lesson);
+            renderTree();
         }
 
         renderStatus();
@@ -1602,7 +2355,7 @@ function showLessonEditor(lesson) {
 
     editorHasChanges = () => hasChanges() || videoManager.hasChanges();
 
-    mainArea.replaceChildren(titleRow, notice, form, videoManager.element, statusSection, facts, note);
+    mainArea.replaceChildren(titleRow, notice, form, videoManager.element, statusSection, facts, deleteSection);
     refreshState();
 }
 
@@ -1624,7 +2377,7 @@ async function openLesson(lessonId) {
     try {
         const lesson = await fetchAdminJson(`${API_URL}/admin/lessons/${lessonId}`);
 
-        // The student has already chosen something else, so this answer is out of date.
+        // The admin has already chosen something else, so this answer is out of date.
         if (request !== latestLessonRequest) {
             return;
         }
@@ -1742,6 +2495,7 @@ async function loadContentManager() {
 // ---------- Moving around the page ----------
 
 // One listener for the whole panel. Choosing a lesson changes the address without reloading the page.
+// The tree's buttons aren't links, so their clicks pass straight through here.
 panel.addEventListener('click', (event) => {
     const link = event.target.closest('a');
 
@@ -1765,7 +2519,7 @@ panel.addEventListener('click', (event) => {
     selectLesson(readPositiveParam('lesson'));
 });
 
-// Back and Forward change the address without a page load. If there are unsaved changes and the student stays,
+// Back and Forward change the address without a page load. If there are unsaved changes and the admin stays,
 // the address is put back as it was.
 window.addEventListener('popstate', () => {
     if (!currentTree) {
@@ -1780,6 +2534,13 @@ window.addEventListener('popstate', () => {
     selectLesson(readPositiveParam('lesson'));
 });
 
+// A click anywhere outside the open ⋯ menu closes it.
+document.addEventListener('click', (event) => {
+    if (openMenu && !openMenu.wrapper.contains(event.target)) {
+        openMenu.close();
+    }
+});
+
 // Reloading, closing the tab, or changing subject asks the browser to warn first.
 window.addEventListener('beforeunload', (event) => {
     if (editorHasChanges()) {
@@ -1789,4 +2550,3 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 loadContentManager();
-

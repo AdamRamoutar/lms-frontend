@@ -1018,68 +1018,110 @@ main.course {
 
 /* ---------- Admin ---------- */
 
-.admin-section,
-.admin-topic {
+/* ----- The content tree ----- */
+
+/* Each section and topic sits in a wrapper with its ⋯ button, so the button shows even when the section is closed.
+   The wrapper is what the button is placed against, and what slides when the item moves. */
+.admin-node {
+    position: relative;
     margin-top: var(--space-xs);
 }
 
-.admin-section>summary,
-.admin-topic>summary {
+.admin-section > summary,
+.admin-topic > summary {
     padding: var(--space-sm) var(--space-md);
     font-weight: 600;
     cursor: pointer;
 }
 
-.admin-topic {
+.admin-node-topic {
     margin-left: var(--space-md);
 }
 
-.admin-topic>summary {
+.admin-topic > summary {
     font-weight: 500;
 }
 
+/* An open topic's title row gets a faint band, so it reads as the heading of the lessons under it. */
+.admin-topic[open] > summary {
+    border-radius: calc(var(--radius) - 4px);
+    background: var(--color-bg);
+}
+
+/* The thin line on the left ties a topic's lessons together, like a guide in a file tree. */
 .admin-lessons {
-    margin: 0 0 var(--space-sm) var(--space-md);
-    padding: 0;
+    display: grid;
+    gap: 2px;
+    margin: var(--space-xs) 0 var(--space-sm) var(--space-md);
+    padding: 0 0 0 var(--space-xs);
+    border-left: 1px solid var(--color-border);
     list-style: none;
 }
 
-/* The lesson's title on the left, and its status markers on the right. */
-.admin-lesson-link {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-sm);
-    padding: var(--space-xs) var(--space-md);
+/* A lesson's row. It is the anchor for the editing icons, which sit in its bottom-right corner. */
+.admin-lesson-row {
+    position: relative;
     border-radius: calc(var(--radius) - 4px);
+}
+
+.admin-lesson-row:hover {
+    background: var(--color-bg);
+}
+
+/* Two lines: the title on top with the full width, and the status and contents underneath. */
+.admin-lesson-link {
+    display: grid;
+    gap: 1px;
+    padding: var(--space-xs) var(--space-sm);
     color: var(--color-text);
     text-decoration: none;
 }
 
-.admin-lesson-link:hover {
-    background: var(--color-bg);
+/* A long title stops after two lines with "...". The full title shows on hover. */
+.admin-lesson-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
 }
 
-/* The chosen lesson in the admin tree. The student pages fill the current item with the primary colour, but these rows
-   carry badges, which clash with that fill. A tint with a bar on the left keeps the badges readable.
-   ".course-panel" is repeated so this beats the course page's rule, including its :hover version. */
-.course-panel .admin-lesson-link[aria-current="page"],
-.course-panel .admin-lesson-link[aria-current="page"]:hover {
+/* The second line, such as "Draft · 2 videos". Quieter than the title, so the eye reads titles first. */
+.admin-lesson-meta {
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+}
+
+/* While editing, the second line keeps room on its right for the icons, so its words never run under them. */
+.admin-tree.is-editing .admin-lesson-meta {
+    padding-right: 5rem;
+}
+
+/* The status word takes the same colours as the Live and Draft badges elsewhere. */
+.admin-lesson-status {
+    font-weight: 600;
+}
+
+.admin-lesson-status.is-live {
+    color: var(--tone-green-fg);
+}
+
+.admin-lesson-status.is-draft {
+    color: var(--tone-amber-fg);
+}
+
+/* The chosen lesson: the whole row, icons included, gets a tint and a bar on the left.
+   The student pages fill the current item with the primary colour, which would clash with the badges here.
+   ":has" lets the row react to the link inside it. ".course-panel" is repeated so the link loses the course page's fill. */
+.admin-lesson-row:has(> [aria-current="page"]) {
     background: var(--tone-blue-bg);
-    color: var(--color-text);
     box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
-/* Smaller badges in the narrow tree, so a short title isn't squeezed onto two lines. */
-.admin-badges .badge {
-    padding: 0 var(--space-xs);
-    font-size: 0.7rem;
-}
-
-.admin-badges {
-    display: flex;
-    flex: none;
-    gap: var(--space-xs);
+.course-panel .admin-lesson-link[aria-current="page"],
+.course-panel .admin-lesson-link[aria-current="page"]:hover {
+    background: transparent;
+    color: var(--color-text);
 }
 
 .admin-empty {
@@ -1088,6 +1130,8 @@ main.course {
     color: var(--color-text-muted);
     font-size: 0.875rem;
 }
+
+/* ----- Editing the tree ----- */
 
 /* The Edit structure switch. When it is on, it takes the primary colour, so it is clear that editing is on. */
 .admin-structure-toggle {
@@ -1104,73 +1148,240 @@ main.course {
     margin: 0 0 var(--space-sm);
 }
 
-/* The Add buttons are quiet text buttons, so the tree's own items stay the main thing to read.
-   Each one lines up with the items of the list it adds to. */
-.admin-add-button {
-    display: block;
-    padding: var(--space-xs) var(--space-md);
+/* Small icon buttons: a lesson's up, down and delete, and the ⋯ on sections and topics. */
+.admin-icon-button {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
     border: none;
     border-radius: calc(var(--radius) - 4px);
     background: transparent;
     color: var(--color-text-muted);
     font: inherit;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.admin-icon-button:hover:not(:disabled) {
+    background: var(--color-surface);
+    color: var(--color-primary);
+}
+
+.admin-icon-button.is-danger:hover:not(:disabled) {
+    color: var(--color-danger);
+}
+
+.admin-icon-button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+/* A lesson's icons sit at the end of its second line, in the row's bottom-right corner.
+   They fade in on hover, when anything in the row has keyboard focus, and on the chosen lesson.
+   They are see-through, not removed, so the keyboard can still reach them. */
+.admin-lesson-actions {
+    position: absolute;
+    right: var(--space-xs);
+    bottom: 1px;
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.admin-lesson-actions .admin-icon-button {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.admin-lesson-row:hover .admin-lesson-actions,
+.admin-lesson-row:focus-within .admin-lesson-actions,
+.admin-lesson-row:has(> [aria-current="page"]) .admin-lesson-actions {
+    opacity: 1;
+}
+
+/* The ⋯ button sits in the top-right corner of a section's or topic's title row.
+   The title row keeps room on its right, so a long title never runs under the button. */
+.has-menu > details > summary {
+    padding-right: 2.5rem;
+}
+
+.admin-item-menu {
+    position: absolute;
+    top: 0.3rem;
+    right: var(--space-xs);
+    z-index: 5;
+}
+
+/* Every ⋯ button is in its own layer at the same height, and a later one would be drawn over an open menu.
+   The open one is lifted above the rest. */
+.admin-item-menu.is-open {
+    z-index: 20;
+}
+
+.admin-menu-trigger {
+    font-size: 1.1rem;
+}
+
+/* The menu opens under the ⋯ button, lined up with its right edge, like the account menu in the header. */
+.admin-menu {
+    position: absolute;
+    top: calc(100% + var(--space-xs));
+    right: 0;
+    min-width: 9rem;
+    padding: var(--space-xs);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+}
+
+.admin-menu .menu-item {
     font-size: 0.875rem;
-    text-align: left;
+}
+
+.admin-menu .menu-item:disabled {
+    color: var(--color-text-muted);
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.admin-menu .menu-item.is-danger {
+    color: var(--color-danger);
+}
+
+/* The Add buttons are full-width dashed boxes: clearly a place to add something, and clearly not an item yet. */
+.admin-add-button {
+    display: block;
+    width: 100%;
+    padding: var(--space-xs) var(--space-md);
+    border: 1px dashed var(--color-border);
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: center;
     cursor: pointer;
 }
 
 .admin-add-button:hover {
-    background: var(--color-bg);
+    border-color: var(--color-primary);
     color: var(--color-primary);
 }
 
-/* Lessons sit in a list indented by space-md, and topics are indented by space-md inside a section,
-   so "Add lesson" and "Add topic" are indented the same as the items they add. */
-.admin-topic>.admin-add,
-.admin-section>.admin-add {
+/* "Add lesson" and "Add topic" are indented the same as the items they add. */
+.admin-topic > .admin-add,
+.admin-section > .admin-add {
     margin: 0 0 var(--space-sm) var(--space-md);
 }
 
 /* "Add section" belongs to the whole subject, so a line above sets it apart from the last section. */
-.admin-tree>.admin-add {
+.admin-tree > .admin-add {
     margin-top: var(--space-md);
     padding-top: var(--space-sm);
     border-top: 1px solid var(--color-border);
 }
 
-.admin-add-form input {
+/* The small title form used by Add and Rename. Inside an Add wrapper it is already indented. */
+.admin-title-form {
+    margin: 0 0 var(--space-sm) var(--space-md);
+}
+
+.admin-add > .admin-title-form {
+    margin-left: 0;
+}
+
+.admin-title-form input {
     margin-bottom: var(--space-xs);
 }
 
-.admin-add-actions {
+.admin-title-actions {
     display: flex;
     gap: var(--space-xs);
 }
 
 /* The global rule makes submit buttons full width with large padding, so this one matches the small buttons beside it. */
-.admin-add-form button[type="submit"] {
+.admin-title-form button[type="submit"] {
     width: auto;
     padding: var(--space-xs) var(--space-md);
     font-size: 0.875rem;
 }
 
-.admin-add-form .form-message {
+.admin-title-form .form-message {
     min-height: 0;
     margin: var(--space-xs) 0 0;
 }
 
-/* A section or topic that has just been added flashes, so it is easy to find. */
+/* An item that has just been added, renamed or moved flashes, so it is easy to find. */
 .admin-tree summary.is-flash,
 .admin-tree .admin-lesson-link.is-flash {
     border-radius: calc(var(--radius) - 4px);
     animation: row-flash 1.4s ease;
 }
 
-.badge-muted {
+/* ----- The delete confirmation ----- */
+
+/* A native <dialog> keeps keyboard focus inside it while it is open, and dims the page behind it. */
+.admin-dialog {
+    width: min(30rem, calc(100vw - 2 * var(--space-md)));
+    padding: var(--space-lg);
     border: 1px solid var(--color-border);
-    background: var(--color-bg);
-    color: var(--color-text-muted);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: var(--shadow-card);
 }
+
+.admin-dialog::backdrop {
+    background: var(--color-backdrop);
+}
+
+/* A long title can't push the dialog wider than the screen. */
+.admin-dialog h2 {
+    margin: 0 0 var(--space-sm);
+    font-size: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.admin-dialog p {
+    margin: 0 0 var(--space-sm);
+}
+
+.admin-dialog-list {
+    margin: 0 0 var(--space-sm);
+    padding-left: var(--space-lg);
+}
+
+.admin-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    margin-top: var(--space-md);
+}
+
+.admin-dialog .form-message {
+    min-height: 0;
+    margin: var(--space-sm) 0 0;
+}
+
+/* The global rule makes submit buttons full width, so the Delete button is sized to its text. */
+.admin-dialog button[type="submit"] {
+    width: auto;
+    padding: var(--space-sm) var(--space-lg);
+}
+
+/* Delete is the one solid red button on the page, so it can't be mistaken for an ordinary action.
+   The surface colour is light in the light theme and dark in the dark theme, so it reads on either red. */
+.admin-dialog .button-delete {
+    background: var(--color-danger);
+    color: var(--color-surface);
+}
+
+/* ----- The lesson editor ----- */
 
 .admin-facts {
     display: grid;
@@ -1187,7 +1398,6 @@ main.course {
     margin: 0;
 }
 
-/* The lesson editor. */
 .admin-form {
     max-width: 44rem;
     margin-top: var(--space-lg);
@@ -1279,7 +1489,26 @@ main.course {
     margin: var(--space-sm) 0 0;
 }
 
-/* The video list in the lesson editor. */
+/* The Delete lesson box at the bottom of the editor, set apart by a line like the boxes above it. */
+.admin-danger-zone {
+    max-width: 44rem;
+    margin-top: var(--space-lg);
+    padding-top: var(--space-md);
+    border-top: 1px solid var(--color-border);
+}
+
+.admin-danger-zone h2 {
+    margin: 0 0 var(--space-xs);
+    font-size: 1.25rem;
+}
+
+.admin-danger-zone p {
+    margin: 0 0 var(--space-sm);
+    color: var(--color-text-muted);
+}
+
+/* ----- The video list in the lesson editor ----- */
+
 .admin-videos {
     max-width: 44rem;
     margin-top: var(--space-lg);
@@ -1352,7 +1581,29 @@ main.course {
     cursor: not-allowed;
 }
 
-/* Messages that float over the page, so they can be seen without scrolling. */
+/* Whatever caused an error is outlined in red. */
+.admin-video.has-error {
+    border-color: var(--color-danger);
+}
+
+input[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+    border-color: var(--color-danger);
+}
+
+/* In the publishing list, after a failed attempt, what is still missing stands out. */
+.admin-checklist.is-attempted .is-missing {
+    color: var(--color-danger);
+    font-weight: 600;
+}
+
+/* A video that has just moved, or just been added, flashes so the change is easy to see. */
+.admin-video.is-flash {
+    animation: row-flash 1.4s ease;
+}
+
+/* ----- Messages that float over the page ----- */
+
 .toast-region {
     position: fixed;
     top: var(--space-md);
@@ -1399,6 +1650,8 @@ main.course {
     cursor: pointer;
 }
 
+/* ----- Animations ----- */
+
 @keyframes toast-in {
     from {
         opacity: 0;
@@ -1411,29 +1664,7 @@ main.course {
     }
 }
 
-/* Whatever caused an error is outlined in red. */
-.admin-video.has-error {
-    border-color: var(--color-danger);
-}
-
-input[aria-invalid="true"],
-textarea[aria-invalid="true"] {
-    border-color: var(--color-danger);
-}
-
-/* In the publishing list, after a failed attempt, what is still missing stands out. */
-.admin-checklist.is-attempted .is-missing {
-    color: var(--color-danger);
-    font-weight: 600;
-}
-
-/* A video that has just moved, or just been added, flashes so the change is easy to see. */
-.admin-video.is-flash {
-    animation: row-flash 1.4s ease;
-}
-
 @keyframes row-flash {
-
     0%,
     35% {
         border-color: var(--color-primary);
@@ -1462,6 +1693,17 @@ textarea[aria-invalid="true"] {
     .admin-tree .admin-lesson-link.is-flash {
         animation: none;
         background: var(--tone-blue-bg);
+    }
+
+    .admin-lesson-actions {
+        transition: none;
+    }
+}
+
+/* A touch screen has no hover, so there a lesson's icons are always shown. */
+@media (hover: none) {
+    .admin-lesson-actions {
+        opacity: 1;
     }
 }
 
