@@ -21,7 +21,7 @@ function showAccessMessage(container, title, text, linkText, href) {
 
 // Sends a logged-out visitor to log in, and back to this page afterwards.
 function showLoginPrompt(container) {
-    const currentPage = window.location.pathname.split('/').pop() + window.location.search;
+    const currentPage = getCurrentPageAddress();
 
     showAccessMessage(
         container,
@@ -160,5 +160,41 @@ function showItemNotice(owner, target, text, kind = 'info') {
 
         itemPointerHandlers.set(owner, handler);
         document.addEventListener('pointerdown', handler);
+    }
+}
+
+// ---------- Where the admin was ----------
+
+// This page's address without the folder part, such as "admin-content.html?subject=3&lesson=12".
+function getCurrentPageAddress() {
+    return window.location.pathname.split('/').pop() + window.location.search;
+}
+
+const ADMIN_PLACE_KEY = `${SITE_NAME}_admin_place`;
+
+// Remembers where the admin is in the content page, so the admin home can offer to go back there.
+// sessionStorage belongs to this tab and clears when it closes. Storage can be unavailable, so a failure just means nothing is remembered.
+function rememberAdminPlace(address, label) {
+    try {
+        sessionStorage.setItem(ADMIN_PLACE_KEY, JSON.stringify({ address, label }));
+    }
+    catch {
+        // Not remembering is fine: the admin home simply won't offer to continue.
+    }
+}
+
+// The remembered place, or null if there isn't one, or if it isn't a plain content-page address.
+// The check works like the login page's "next" check: only an address of this site's content page is ever followed.
+function readAdminPlace() {
+    try {
+        const place = JSON.parse(sessionStorage.getItem(ADMIN_PLACE_KEY));
+        const isSafe = typeof place?.address === 'string'
+            && /^admin-content\.html\?[\w=&-]*$/.test(place.address)
+            && typeof place.label === 'string';
+
+        return isSafe ? place : null;
+    }
+    catch {
+        return null;
     }
 }

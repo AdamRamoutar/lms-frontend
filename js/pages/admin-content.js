@@ -155,9 +155,7 @@ function createEmptyNote(text) {
 // The login page's address, with this exact page (subject and lesson included) as the place to come back to.
 // The login page only follows a "next" that is a plain page of this site, and this one is.
 function getLoginAddress() {
-    const currentPage = window.location.pathname.split('/').pop() + window.location.search;
-
-    return `login.html?${new URLSearchParams({ next: currentPage })}`;
+    return `login.html?${new URLSearchParams({ next: getCurrentPageAddress() })}`;
 }
 
 // The link that goes with every "session expired" message. It opens in a new tab, so nothing typed on this page is lost.
@@ -598,6 +596,8 @@ function renderTree() {
     else {
         refreshEditorPlace();
     }
+
+    rememberCurrentPlace();
 }
 
 // The element that stands for an item in the tree: a section's or topic's title row, or a lesson's link.
@@ -673,6 +673,16 @@ function showLessonInTree(lessonId) {
     }
 
     revealInTree(`lesson-${lessonId}`);
+}
+
+// Saves this exact address for the admin home's Continue button, named by subject and lesson, such as "MATH › Factorising".
+// Called after every lesson change and every tree redraw, so a renamed lesson or a deleted one is named correctly.
+function rememberCurrentPlace() {
+    const lessonId = readPositiveParam('lesson');
+    const found = lessonId === null ? null : findLesson(currentTree, lessonId);
+    const label = found ? `${currentTree.name} › ${found.lesson.title}` : currentTree.name;
+
+    rememberAdminPlace(getCurrentPageAddress(), label);
 }
 
 // The button that turns the tree's editing controls on and off.
@@ -2468,6 +2478,7 @@ async function openLesson(lessonId) {
 // Anything opened earlier stays open.
 function selectLesson(lessonId) {
     shownAddress = window.location.href;
+    rememberCurrentPlace();
 
     // Any lesson still loading is no longer wanted.
     latestLessonRequest += 1;

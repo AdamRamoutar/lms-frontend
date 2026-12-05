@@ -1018,6 +1018,19 @@ main.course {
 
 /* ---------- Admin ---------- */
 
+/* ----- The admin home ----- */
+
+/* The Continue and Content buttons side by side, wrapping onto two lines on a narrow screen. */
+.admin-home-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+.admin-home-last {
+    color: var(--color-text-muted);
+}
+
 /* ----- The content tree ----- */
 
 /* Each section and topic sits in a wrapper with its ⋯ button, so the button shows even when the section is closed.
