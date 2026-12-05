@@ -1076,6 +1076,11 @@ main.course {
 
 /* ----- The content tree ----- */
 
+/* How far each level of the tree steps in. Every indent in the tree uses this, so changing it here changes them all. */
+.admin-tree {
+    --tree-indent: var(--space-sm);
+}
+
 /* Each section and topic sits in a wrapper with its ⋯ button, so the button shows even when the section is closed.
    The wrapper is what the button is placed against, and what slides when the item moves. */
 .admin-node {
@@ -1085,13 +1090,13 @@ main.course {
 
 .admin-section > summary,
 .admin-topic > summary {
-    padding: var(--space-sm) var(--space-md);
+    padding: var(--space-sm);
     font-weight: 600;
     cursor: pointer;
 }
 
 .admin-node-topic {
-    margin-left: var(--space-md);
+    margin-left: var(--tree-indent);
 }
 
 .admin-topic > summary {
@@ -1108,7 +1113,7 @@ main.course {
 .admin-lessons {
     display: grid;
     gap: 2px;
-    margin: var(--space-xs) 0 var(--space-sm) var(--space-md);
+    margin: var(--space-xs) 0 var(--space-sm) var(--tree-indent);
     padding: 0 0 0 var(--space-xs);
     border-left: 1px solid var(--color-border);
     list-style: none;
@@ -1185,6 +1190,12 @@ main.course {
     padding: var(--space-xs) var(--space-md);
     color: var(--color-text-muted);
     font-size: 0.875rem;
+}
+
+/* Inside the tree, the empty notes follow the tree's indent. The editor's hints keep their own spacing. */
+.admin-tree .admin-empty {
+    margin-left: var(--tree-indent);
+    padding-inline: var(--space-sm);
 }
 
 /* ----- Editing the tree ----- */
@@ -1331,7 +1342,7 @@ main.course {
 /* "Add lesson" and "Add topic" are indented the same as the items they add. */
 .admin-topic > .admin-add,
 .admin-section > .admin-add {
-    margin: 0 0 var(--space-sm) var(--space-md);
+    margin: 0 0 var(--space-sm) var(--tree-indent);
 }
 
 /* "Add section" belongs to the whole subject, so a line above sets it apart from the last section. */
@@ -1343,7 +1354,7 @@ main.course {
 
 /* The small title form used by Add and Rename. Inside an Add wrapper it is already indented. */
 .admin-title-form {
-    margin: 0 0 var(--space-sm) var(--space-md);
+    margin: 0 0 var(--space-sm) var(--tree-indent);
 }
 
 .admin-add > .admin-title-form {
