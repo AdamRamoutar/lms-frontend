@@ -14,6 +14,14 @@ const VIDEO_LINK_MAX_LENGTH = 2048;
 // The part of the address for each kind of item in the tree, as in /admin/modules/3 or /admin/lessons/12.
 const ROUTE_SEGMENTS = { module: 'modules', topic: 'topics', lesson: 'lessons' };
 
+// The content panel can be dragged wider for long titles. Widths are in pixels.
+// 288px is 18rem, the panel's normal width, and the editor never gets narrower than EDITOR_MIN_WIDTH.
+const PANEL_WIDTH_KEY = `${SITE_NAME}_admin_panel_width`;
+const PANEL_MIN_WIDTH = 288;
+const PANEL_MAX_WIDTH = 640;
+const EDITOR_MIN_WIDTH = 420;
+const PANEL_KEY_STEP = 16;
+
 // The subject's whole structure, as the server last sent it. The tree on the page is always drawn from this.
 let currentTree = null;
 
@@ -2507,6 +2515,164 @@ function selectLesson(lessonId) {
     openLesson(found.lesson.id);
 }
 
+// ---------- Resizing the panel ----------
+
+// The width saved last time, or the normal width if there isn't one. Number(null) is 0, so "nothing saved" falls through.
+function readSavedPanelWidth() {
+    try {
+        const saved = Number(localStorage.getItem(PANEL_WIDTH_KEY));
+        return Number.isFinite(saved) && saved > 0 ? saved : PANEL_MIN_WIDTH;
+    }
+    catch {
+        return PANEL_MIN_WIDTH;
+    }
+}
+
+// Adds a divider between the panel and the editor. Drag it, or focus it and use the arrow keys, Home and End.
+// Double-click puts it back to normal. It follows the "window splitter" pattern: a focusable role="separator" that
+// tells a screen reader its current, smallest and largest value.
+function setUpPanelResizer() {
+    const layout = document.querySelector('.course-layout');
+
+    if (!layout) {
+        return;
+    }
+
+    const resizer = document.createElement('div');
+    resizer.className = 'panel-resizer';
+    resizer.tabIndex = 0;
+    resizer.title = 'Drag to resize. Double-click to reset.';
+    resizer.setAttribute('role', 'separator');
+    resizer.setAttribute('aria-orientation', 'vertical');
+    resizer.setAttribute('aria-label', 'Resize the content panel');
+    // drawer.js gives the panel its id, and it runs before this script.
+    resizer.setAttribute('aria-controls', panel.id);
+
+    layout.classList.add('is-resizable');
+    panel.after(resizer);
+
+    // What the admin chose, kept apart from what fits: a narrow window squeezes the panel for now,
+    // and widening the window again brings the chosen width back.
+    let preferredWidth = readSavedPanelWidth();
+
+    // The width on screen right now, which can be less than preferredWidth in a narrow window.
+    let shownWidth = PANEL_MIN_WIDTH;
+
+    // A drag is measured from where it started: the pointer's position and the panel's width at that moment.
+    // hasMoved tells a real drag from a plain click, so a click (or each click of a double-click) changes nothing.
+    let isDragging = false;
+    let hasMoved = false;
+    let dragStartX = 0;
+    let dragStartWidth = 0;
+
+    function getMaxWidth() {
+        const room = layout.getBoundingClientRect().width - EDITOR_MIN_WIDTH;
+        return Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, room));
+    }
+
+    // The one place that sets the width: the variable the grid reads, and the numbers the divider reports.
+    // Returns the width that was used, after keeping it within the limits.
+    function applyWidth(requested) {
+        const maxWidth = getMaxWidth();
+        const width = Math.round(Math.min(Math.max(requested, PANEL_MIN_WIDTH), maxWidth));
+
+        shownWidth = width;
+        layout.style.setProperty('--panel-width', `${width}px`);
+        resizer.setAttribute('aria-valuemin', String(PANEL_MIN_WIDTH));
+        resizer.setAttribute('aria-valuemax', String(Math.round(maxWidth)));
+        resizer.setAttribute('aria-valuenow', String(width));
+
+        return width;
+    }
+
+    // Storage can be unavailable, so a failure just means the width isn't remembered.
+    function choose(requested) {
+        preferredWidth = applyWidth(requested);
+
+        try {
+            localStorage.setItem(PANEL_WIDTH_KEY, String(preferredWidth));
+        }
+        catch {
+            // Not saving is fine: the width still applies for this visit.
+        }
+    }
+
+    // Pointer capture sends every move to the divider until the button is let go, even if the pointer leaves it.
+    resizer.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) {
+            return;
+        }
+
+        event.preventDefault();
+        isDragging = true;
+        hasMoved = false;
+        dragStartX = event.clientX;
+        dragStartWidth = shownWidth;
+        resizer.setPointerCapture(event.pointerId);
+        document.body.classList.add('is-resizing-panel');
+    });
+
+    // The new width is the starting width plus how far the pointer has moved, so the panel's edge follows the pointer
+    // without jumping to it, wherever on the divider it was grabbed.
+    resizer.addEventListener('pointermove', (event) => {
+        if (!isDragging) {
+            return;
+        }
+
+        const distance = event.clientX - dragStartX;
+
+        if (distance !== 0) {
+            hasMoved = true;
+            applyWidth(dragStartWidth + distance);
+        }
+    });
+
+    // The width is only saved when a real drag ends, not on every move and not after a plain click.
+    function stopDragging() {
+        if (!isDragging) {
+            return;
+        }
+
+        isDragging = false;
+        document.body.classList.remove('is-resizing-panel');
+
+        if (hasMoved) {
+            choose(shownWidth);
+        }
+    }
+
+    resizer.addEventListener('pointerup', stopDragging);
+    resizer.addEventListener('pointercancel', stopDragging);
+
+    resizer.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowLeft') {
+            choose(preferredWidth - PANEL_KEY_STEP);
+        }
+        else if (event.key === 'ArrowRight') {
+            choose(preferredWidth + PANEL_KEY_STEP);
+        }
+        else if (event.key === 'Home') {
+            choose(PANEL_MIN_WIDTH);
+        }
+        else if (event.key === 'End') {
+            choose(getMaxWidth());
+        }
+        else {
+            return;
+        }
+
+        // The arrow keys would otherwise also scroll the page.
+        event.preventDefault();
+    });
+
+    resizer.addEventListener('dblclick', () => choose(PANEL_MIN_WIDTH));
+
+    // A narrower window can leave less room for the editor, so the limits are worked out again.
+    window.addEventListener('resize', () => applyWidth(preferredWidth));
+
+    applyWidth(preferredWidth);
+}
+
 // ---------- Loading ----------
 
 async function loadContentManager() {
@@ -2616,4 +2782,5 @@ window.addEventListener('beforeunload', (event) => {
     }
 });
 
+setUpPanelResizer();
 loadContentManager();

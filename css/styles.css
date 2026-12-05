@@ -1018,6 +1018,49 @@ main.course {
 
 /* ---------- Admin ---------- */
 
+/* ----- Resizing the panel (admin content page) ----- */
+
+/* A third, narrow column holds the divider. The panel's width comes from a variable the divider sets,
+   and 18rem is the normal width until it does. minmax(0, 1fr) lets the editor shrink instead of pushing past the edge. */
+.course-layout.is-resizable {
+    grid-template-columns: var(--panel-width, 18rem) 0.75rem minmax(0, 1fr);
+    column-gap: var(--space-sm);
+}
+
+/* The divider stays beside the panel while the page scrolls, like the panel itself.
+   touch-action: none stops a finger drag on it from scrolling the page instead. */
+.panel-resizer {
+    position: sticky;
+    top: var(--space-md);
+    display: flex;
+    justify-content: center;
+    height: calc(100vh - 2 * var(--space-md));
+    border-radius: var(--radius);
+    cursor: col-resize;
+    touch-action: none;
+}
+
+/* The line you see is drawn in the middle of the column, which is wider than the line, so it is easy to grab. */
+.panel-resizer::before {
+    content: '';
+    width: 2px;
+    height: 100%;
+    border-radius: 1px;
+    background: var(--color-border);
+}
+
+.panel-resizer:hover::before,
+.panel-resizer:focus-visible::before,
+.is-resizing-panel .panel-resizer::before {
+    background: var(--color-primary);
+}
+
+/* While dragging, the cursor stays a resize arrow everywhere, and no text gets selected by accident. */
+.is-resizing-panel {
+    cursor: col-resize;
+    user-select: none;
+}
+
 /* ----- The admin home ----- */
 
 /* The Continue and Content buttons side by side, wrapping onto two lines on a narrow screen. */
@@ -1763,6 +1806,17 @@ textarea[aria-invalid="true"] {
     }
 }
 
+/* On a phone the panel is a drawer, so there is no divider and only one column. This repeats the selector above,
+   because the course page's own phone rule is less specific and would lose to it. */
+@media (max-width: 48rem) {
+    .course-layout.is-resizable {
+        grid-template-columns: 1fr;
+    }
+
+    .panel-resizer {
+        display: none;
+    }
+}
 /* ---------- Login and register ---------- */
 
 /* The base rule for main limits its width. A class is more specific than an element name, so this page opts out. */
