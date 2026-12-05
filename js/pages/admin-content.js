@@ -24,6 +24,10 @@ let isSavingLesson = false;
 // Asks the open editor whether it has changes that aren't saved yet. Replaced each time an editor opens.
 let editorHasChanges = () => false;
 
+// Redraws the open lesson's breadcrumb. Replaced each time an editor opens, and called after every tree redraw,
+// so a renamed topic or a moved section shows in the breadcrumb straight away.
+let refreshEditorPlace = () => { };
+
 // The address the page is showing, so Back and Forward can be undone if the admin decides not to leave.
 let shownAddress = window.location.href;
 
@@ -587,8 +591,12 @@ function renderTree() {
     }
 
     // With no lesson open, the right-hand side shows the subject's counts, and those change with the tree.
+    // With a lesson open, its breadcrumb follows renames and moves.
     if (lessonId === null) {
         showSubjectSummary(currentTree);
+    }
+    else {
+        refreshEditorPlace();
     }
 }
 
@@ -636,6 +644,35 @@ function revealInTree(key, { openItself = false } = {}) {
 
     flashInTree(element);
     element.focus({ preventScroll: true });
+}
+
+// Where a lesson sits, named as the tree names it: ["Section 1: Quadratics", "1. Geometry"].
+// Null if the lesson isn't in the tree. The numbers come from each item's place in its list, like the tree's own numbers.
+function describeLessonPlace(lessonId) {
+    const found = findLesson(currentTree, lessonId);
+
+    if (!found) {
+        return null;
+    }
+
+    const { moduleLabel } = getLevelDetails(currentTree.level_name);
+    const sectionNumber = currentTree.modules.indexOf(found.moduleRow) + 1;
+    const topicNumber = found.moduleRow.topics.indexOf(found.topic) + 1;
+
+    return [`${moduleLabel} ${sectionNumber}: ${found.moduleRow.title}`, `${topicNumber}. ${found.topic.title}`];
+}
+
+// Shows a lesson in the tree: its section and topic open, the panel scrolls to it, it flashes, and focus moves to it.
+// On a phone the tree is inside the drawer, so the drawer is opened first by pressing its own button.
+function showLessonInTree(lessonId) {
+    const drawerToggle = document.querySelector('.drawer-toggle');
+    const drawerIsUsed = drawerToggle && getComputedStyle(drawerToggle).display !== 'none';
+
+    if (drawerIsUsed && drawerToggle.getAttribute('aria-expanded') === 'false') {
+        drawerToggle.click();
+    }
+
+    revealInTree(`lesson-${lessonId}`);
 }
 
 // The button that turns the tree's editing controls on and off.
@@ -891,18 +928,11 @@ function startRename(item, menuWrapper, trigger) {
     titleForm.focus();
 }
 
+// renderTree also redraws the open lesson's breadcrumb, so a renamed section or topic shows there too.
 function handleRenamed(item, updated) {
     item.ref.title = updated.title;
     renderTree();
     revealInTree(item.key);
-
-    // The editor shows the topic's name among the lesson's facts, so it follows a rename.
-    if (item.kind === 'topic') {
-        document.querySelectorAll(`[data-editor-topic-id="${item.id}"]`).forEach((element) => {
-            element.textContent = updated.title;
-        });
-    }
-
     showToast(`Renamed to "${updated.title}".`);
 }
 
@@ -1835,6 +1865,32 @@ function showLessonEditor(lesson) {
     let videoCount = lesson.videos.length;
     let isChangingStatus = false;
 
+    // ----- Where the lesson sits -----
+
+    // A breadcrumb is a <nav> with a list, so a screen reader announces it as a set of places, in order.
+    const place = document.createElement('nav');
+    place.className = 'admin-breadcrumb';
+    place.setAttribute('aria-label', 'Where this lesson sits');
+
+    const placeList = document.createElement('ol');
+
+    const showInTreeButton = createButton('Show in structure', 'admin-link-button');
+    showInTreeButton.addEventListener('click', () => showLessonInTree(lesson.id));
+
+    place.append(placeList, showInTreeButton);
+
+    // Drawn from currentTree, so a renamed topic or a moved section shows here straight away.
+    // If the lesson can't be found in the tree, the topic name the server sent is shown instead.
+    function renderPlace() {
+        const parts = describeLessonPlace(lesson.id) ?? [lesson.topic_title];
+
+        placeList.replaceChildren(...parts.map((text) => {
+            const item = document.createElement('li');
+            item.textContent = text;
+            return item;
+        }));
+    }
+
     // ----- The heading, the status and the live notice -----
 
     const heading = document.createElement('h1');
@@ -1958,15 +2014,11 @@ function showLessonEditor(lesson) {
     const videosValue = document.createElement('dd');
     videosValue.textContent = String(videoCount);
 
-    // Marked with the topic's id, so renaming the topic in the tree updates it here too.
-    const topicValue = document.createElement('dd');
-    topicValue.textContent = lesson.topic_title;
-    topicValue.dataset.editorTopicId = lesson.topic_id;
-
+    // The topic isn't listed here any more: the breadcrumb at the top shows it, with its section.
     const facts = document.createElement('dl');
     facts.className = 'admin-facts';
 
-    [['Topic', topicValue], ['Videos', videosValue], ['Last edited', lastEditedValue]].forEach(([name, valueElement]) => {
+    [['Videos', videosValue], ['Last edited', lastEditedValue]].forEach(([name, valueElement]) => {
         const term = document.createElement('dt');
         term.textContent = name;
         facts.append(term, valueElement);
@@ -2354,8 +2406,10 @@ function showLessonEditor(lesson) {
     });
 
     editorHasChanges = () => hasChanges() || videoManager.hasChanges();
+    refreshEditorPlace = renderPlace;
 
-    mainArea.replaceChildren(titleRow, notice, form, videoManager.element, statusSection, facts, deleteSection);
+    mainArea.replaceChildren(place, titleRow, notice, form, videoManager.element, statusSection, facts, deleteSection);
+    renderPlace();
     refreshState();
 }
 
@@ -2365,6 +2419,7 @@ async function openLesson(lessonId) {
     const request = latestLessonRequest;
 
     editorHasChanges = () => false;
+    refreshEditorPlace = () => { };
 
     const heading = document.createElement('h1');
     heading.textContent = 'Edit lesson';
@@ -2423,6 +2478,7 @@ function selectLesson(lessonId) {
 
     if (!found) {
         editorHasChanges = () => false;
+        refreshEditorPlace = () => { };
         showSubjectSummary(currentTree);
         return;
     }
