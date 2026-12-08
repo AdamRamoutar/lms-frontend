@@ -38,8 +38,13 @@ function showAdminHome() {
         actions.append(contentLink);
     }
 
-    parts.push(actions);
+    // The list for every subject, under the buttons. It loads by itself, so the buttons can be used straight away.
+    const attention = document.createElement('section');
+    attention.className = 'admin-attention';
+
+    parts.push(actions, attention);
     adminMain.replaceChildren(...parts);
+    showAttentionList(attention);
 }
 
 

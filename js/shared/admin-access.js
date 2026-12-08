@@ -198,3 +198,25 @@ function readAdminPlace() {
         return null;
     }
 }
+
+// ---------- Words shared by the admin pages ----------
+
+// "1 video", "3 videos".
+function countText(count, singular, plural = `${singular}s`) {
+    return `${count} ${count === 1 ? singular : plural}`;
+}
+
+// What a lesson holds, in a few words: "notes, 2 videos", "1 video" or "empty". Used by the content tree and the needs attention list.
+function describeLessonContent(lesson) {
+    const parts = [];
+
+    if (lesson.has_notes) {
+        parts.push('notes');
+    }
+
+    if (lesson.video_count > 0) {
+        parts.push(countText(lesson.video_count, 'video'));
+    }
+
+    return parts.length > 0 ? parts.join(', ') : 'empty';
+}
