@@ -86,10 +86,6 @@ function formatDate(value) {
     return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-// "1 video", "3 videos".
-function countText(count, singular, plural = `${singular}s`) {
-    return `${count} ${count === 1 ? singular : plural}`;
-}
 
 function capitalize(text) {
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -404,22 +400,6 @@ function createItemMenu(item, index, count) {
     return wrapper;
 }
 
-// What a lesson holds, in a few words, for the line under its title: "notes, 2 videos", "1 video" or "empty".
-// An empty lesson is easy to miss, so it says so.
-function describeLessonContent(lesson) {
-    const parts = [];
-
-    if (lesson.has_notes) {
-        parts.push('notes');
-    }
-
-    if (lesson.video_count > 0) {
-        parts.push(countText(lesson.video_count, 'video'));
-    }
-
-    return parts.length > 0 ? parts.join(', ') : 'empty';
-}
-
 // One lesson in the tree, on two lines: its title, then its status and what it holds, such as "Draft · 2 videos".
 // The title gets the full width, so nothing squeezes it. While editing, the icons sit at the end of the second line.
 function createLessonItem(tree, topic, lesson, index) {
@@ -670,17 +650,38 @@ function describeLessonPlace(lessonId) {
     return [`${moduleLabel} ${sectionNumber}: ${found.moduleRow.title}`, `${topicNumber}. ${found.topic.title}`];
 }
 
-// Shows a lesson in the tree: its section and topic open, the panel scrolls to it, it flashes, and focus moves to it.
 // On a phone the tree is inside the drawer, so the drawer is opened first by pressing its own button.
-function showLessonInTree(lessonId) {
+// Pressing the real button lets drawer.js handle the backdrop, focus and Escape, as it always does.
+function openDrawerIfUsed() {
     const drawerToggle = document.querySelector('.drawer-toggle');
     const drawerIsUsed = drawerToggle && getComputedStyle(drawerToggle).display !== 'none';
 
     if (drawerIsUsed && drawerToggle.getAttribute('aria-expanded') === 'false') {
         drawerToggle.click();
     }
+}
 
-    revealInTree(`lesson-${lessonId}`);
+// Shows an item in the tree: whatever it sits in opens, the panel scrolls to it, it flashes, and focus moves to it.
+// Used by the breadcrumb's "Show in structure" and by the needs attention list.
+function showInTree(key) {
+    openDrawerIfUsed();
+    revealInTree(key);
+}
+
+// For a subject with nothing in it yet: turns editing on and puts focus on "+ Add section", with a flash to find it by.
+function startAddingSections() {
+    if (!isEditingStructure) {
+        structureToggle.click();
+    }
+
+    openDrawerIfUsed();
+
+    const addSectionButton = treeContainer.querySelector(':scope > .admin-add > .admin-add-button');
+
+    if (addSectionButton) {
+        flashInTree(addSectionButton);
+        addSectionButton.focus({ preventScroll: true });
+    }
 }
 
 // Saves this exact address for the admin home's Continue button, named by subject and lesson, such as "MATH › Factorising".
@@ -1399,7 +1400,24 @@ function showSubjectSummary(tree) {
     const hint = document.createElement('p');
     hint.textContent = 'Choose a lesson in the list to see it here.';
 
-    mainArea.replaceChildren(heading, level, stats, hint);
+    // This subject's list. On this page, a lesson opens in the editor and a section or topic is shown in the tree,
+    // without leaving the page. No lesson is open while the summary shows, so there are no unsaved changes to lose.
+    const attention = document.createElement('section');
+    attention.className = 'admin-attention';
+
+    mainArea.replaceChildren(heading, level, stats, hint, attention);
+
+    showAttentionList(attention, {
+        subjectId: tree.id,
+        actions: {
+            openLesson: (lessonId) => {
+                window.history.pushState(null, '', `admin-content.html?subject=${tree.id}&lesson=${lessonId}`);
+                selectLesson(lessonId);
+            },
+            reveal: showInTree,
+            startEditing: startAddingSections
+        }
+    });
 }
 
 // ---------- Video helpers ----------
@@ -1893,7 +1911,7 @@ function showLessonEditor(lesson) {
     const placeList = document.createElement('ol');
 
     const showInTreeButton = createButton('Show in structure', 'admin-link-button');
-    showInTreeButton.addEventListener('click', () => showLessonInTree(lesson.id));
+    showInTreeButton.addEventListener('click', () => showInTree(`lesson-${lesson.id}`));
 
     place.append(placeList, showInTreeButton);
 
@@ -2498,6 +2516,7 @@ function selectLesson(lessonId) {
     if (!found) {
         editorHasChanges = () => false;
         refreshEditorPlace = () => { };
+        panel.querySelector('[data-overview]')?.setAttribute('aria-current', 'page');
         showSubjectSummary(currentTree);
         return;
     }
@@ -2701,7 +2720,15 @@ async function loadContentManager() {
         currentTree = await fetchAdminJson(`${API_URL}/admin/subjects/${subjectId}/tree`);
         document.title = `${currentTree.name} | Content | ${SITE_NAME}`;
 
-        panelContent.append(createStructureToggle(), treeContainer);
+        // Like "About this subject" on the student course page: the way back to the subject's summary.
+        // It's an ordinary link, so the panel's click handler takes care of it, unsaved-changes question included.
+        const overviewLink = document.createElement('a');
+        overviewLink.className = 'course-panel-link admin-overview-link';
+        overviewLink.href = `admin-content.html?subject=${currentTree.id}`;
+        overviewLink.dataset.overview = 'true';
+        overviewLink.textContent = 'Subject overview';
+
+        panelContent.append(overviewLink, createStructureToggle(), treeContainer);
         renderTree();
         selectLesson(readPositiveParam('lesson'));
     }

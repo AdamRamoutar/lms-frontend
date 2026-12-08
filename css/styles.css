@@ -1074,6 +1074,106 @@ main.course {
     color: var(--color-text-muted);
 }
 
+/* ----- The needs attention list (admin home and subject summary) ----- */
+
+.admin-attention {
+    max-width: 44rem;
+    margin-top: var(--space-lg);
+    padding-top: var(--space-md);
+    border-top: 1px solid var(--color-border);
+}
+
+.admin-attention h2 {
+    margin: 0 0 var(--space-xs);
+    font-size: 1.25rem;
+}
+
+.admin-attention-status {
+    margin: 0 0 var(--space-sm);
+    color: var(--color-text-muted);
+}
+
+/* Each group is a box that folds open and closed. */
+.admin-attention-group {
+    margin-top: var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+}
+
+.admin-attention-group > summary {
+    padding: var(--space-sm) var(--space-md);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.admin-attention-list {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0 var(--space-xs) var(--space-xs);
+    list-style: none;
+}
+
+/* An item reads like a lesson row in the tree: the name on top, then quieter lines for where it is and what's needed. */
+.admin-attention-item {
+    display: grid;
+    gap: 1px;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: calc(var(--radius) - 4px);
+    color: var(--color-text);
+    text-decoration: none;
+}
+
+.admin-attention-item:hover {
+    background: var(--color-bg);
+}
+
+.admin-attention-place,
+.admin-attention-detail {
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+}
+
+/* On the admin home, each subject is a box, with its groups inside. The groups inside are lighter: a line above each
+   instead of a box of their own, so boxes aren't nested inside boxes. */
+.admin-attention-subject {
+    margin-top: var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+}
+
+.admin-attention-subject > summary {
+    padding: var(--space-sm) var(--space-md);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.admin-attention-open {
+    display: inline-block;
+    margin: 0 var(--space-md) var(--space-sm);
+    font-size: 0.875rem;
+}
+
+.admin-attention-subject .admin-attention-group {
+    margin: 0;
+    border: none;
+    border-top: 1px solid var(--color-border);
+    border-radius: 0;
+    background: transparent;
+}
+
+.admin-attention-subject .admin-attention-group > summary {
+    padding-left: var(--space-lg);
+    font-weight: 500;
+}
+
+/* The Subject overview link at the top of the admin panel, above the switch. */
+.admin-overview-link {
+    margin-bottom: var(--space-sm);
+}
+
 /* ----- The content tree ----- */
 
 /* How far each level of the tree steps in. Every indent in the tree uses this, so changing it here changes them all. */
@@ -1384,7 +1484,8 @@ main.course {
 
 /* An item that has just been added, renamed or moved flashes, so it is easy to find. */
 .admin-tree summary.is-flash,
-.admin-tree .admin-lesson-link.is-flash {
+.admin-tree .admin-lesson-link.is-flash,
+.admin-tree .admin-add-button.is-flash {
     border-radius: calc(var(--radius) - 4px);
     animation: row-flash 1.4s ease;
 }
