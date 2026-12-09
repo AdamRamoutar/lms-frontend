@@ -25,6 +25,53 @@ function isSafeVideoLink(link) {
     }
 }
 
+// Only Bunny's own player is ever put inside the page, and only over https. The server builds the address,
+// and this is a second check, so a bad value in the database can't load another website inside Carivo.
+const BUNNY_PLAYER_HOST = 'player.mediadelivery.net';
+
+function isSafeEmbedUrl(address) {
+    try {
+        const { protocol, hostname } = new URL(address);
+        return protocol === 'https:' && hostname === BUNNY_PLAYER_HOST;
+    }
+    catch {
+        return false;
+    }
+}
+
+// Bunny's player in a box that keeps a 16:9 shape. Nothing plays until the student presses play, including after picking
+// another video from the list, and preload=false means nothing downloads until then, which saves mobile data.
+function createPlayer(video, label) {
+    const source = new URL(video.embed_url);
+    source.searchParams.set('autoplay', 'false');
+    source.searchParams.set('preload', 'false');
+
+    const frame = document.createElement('div');
+    frame.className = 'video-frame';
+
+    // The title names the player for screen readers, which announce an iframe by its title.
+    const player = document.createElement('iframe');
+    player.src = source.href;
+    player.title = label;
+    player.loading = 'lazy';
+    player.allow = 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture';
+    player.allowFullscreen = true;
+
+    frame.append(player);
+    return frame;
+}
+
+// A video from before Bunny: its old link, which opens in a new tab. Removed in step 5g-5, once every video is on Bunny.
+function createOldVideoLink(video, index) {
+    const link = document.createElement('a');
+    link.className = 'button';
+    link.href = video.video_link;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = `Watch: ${getVideoLabel(video, index)}`;
+    return link;
+}
+
 function createMessage(text) {
     const paragraph = document.createElement('p');
     paragraph.textContent = text;
@@ -56,40 +103,79 @@ function getVideoLabel(video, index) {
     return video.title?.trim() || `Video ${index + 1}`;
 }
 
-function renderVideo(lesson) {
+// The lesson's video section: one player inside the page, and, when there are several videos, a list to switch between them.
+// The heading above the player names the video that's showing. Switching replaces the player, which also stops the one playing.
+function renderVideo(lesson, heading) {
     const videos = lesson.videos;
 
     if (videos.length === 0) {
         return createMessage('No video has been added to this lesson yet.');
     }
 
-    const list = document.createElement('ul');
-    list.className = 'video-list';
-    // Removing the list markers in CSS makes Safari drop the list meaning, so it's restored here.
-    list.setAttribute('role', 'list');
+    // A video's own title, or a number. A lesson's only video, with no title, is just "Video".
+    const nameOf = (video, index) => video.title?.trim() || (videos.length === 1 ? 'Video' : `Video ${index + 1}`);
 
-    videos.forEach((video, index) => {
-        const item = document.createElement('li');
+    const section = document.createElement('div');
+    section.className = 'lesson-video';
 
-        // Only web addresses are allowed as video links, so a bad value in the database can't run code when clicked.
-        if (!isSafeVideoLink(video.video_link)) {
-            item.textContent = `${getVideoLabel(video, index)} is not available.`;
+    // The player, or for an old video its link, goes here. Only this part changes when another video is picked.
+    const stage = document.createElement('div');
+    stage.className = 'video-stage';
+    section.append(stage);
+
+    const pickerButtons = [];
+
+    function show(index) {
+        const video = videos[index];
+        const name = nameOf(video, index);
+
+        heading.textContent = name;
+
+        if (video.embed_url && isSafeEmbedUrl(video.embed_url)) {
+            stage.replaceChildren(createPlayer(video, name));
+        }
+        else if (video.video_link && isSafeVideoLink(video.video_link)) {
+            stage.replaceChildren(createOldVideoLink(video, index));
         }
         else {
-            const link = document.createElement('a');
-            link.className = 'button';
-            link.href = video.video_link;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = videos.length === 1 ? 'Watch the video' : `Watch: ${getVideoLabel(video, index)}`;
-            item.append(link);
-
+            stage.replaceChildren(createMessage(`${name} is not available.`));
         }
 
-        list.append(item);
-    });
+        // aria-current tells a screen reader which video is showing, and the CSS uses the same attribute for the highlight.
+        pickerButtons.forEach((button, buttonIndex) => {
+            if (buttonIndex === index) {
+                button.setAttribute('aria-current', 'true');
+            }
+            else {
+                button.removeAttribute('aria-current');
+            }
+        });
+    }
 
-    return list;
+    if (videos.length > 1) {
+        const picker = document.createElement('ol');
+        picker.className = 'video-picker';
+        // Removing the list markers in CSS makes Safari drop the list meaning, so it's restored here.
+        picker.setAttribute('role', 'list');
+        picker.setAttribute('aria-label', 'Videos in this lesson');
+
+        videos.forEach((video, index) => {
+            const item = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = `${index + 1}. ${nameOf(video, index)}`;
+            button.addEventListener('click', () => show(index));
+
+            pickerButtons.push(button);
+            item.append(button);
+            picker.append(item);
+        });
+
+        section.append(picker);
+    }
+
+    show(0);
+    return section;
 }
 
 function renderNotes(lesson) {
@@ -100,9 +186,20 @@ function renderNotes(lesson) {
 }
 
 // Each section is described once here. Adding one later, such as practice, is one more entry.
+// labelFor gives the section's name for this lesson: a lesson with several videos says "Videos".
 const SECTIONS = [
-    { key: 'video', label: 'Video', exists: (details) => details.has_video, render: renderVideo },
-    { key: 'notes', label: 'Notes', exists: (details) => details.has_notes, render: renderNotes }
+    {
+        key: 'video',
+        labelFor: (details) => (details.video_count > 1 ? 'Videos' : 'Video'),
+        exists: (details) => details.has_video,
+        render: renderVideo
+    },
+    {
+        key: 'notes',
+        labelFor: () => 'Notes',
+        exists: (details) => details.has_notes,
+        render: renderNotes
+    }
 ];
 
 // The prompt depends on why the lesson was refused: no subscription, no login, or something else.
@@ -341,7 +438,8 @@ function selectSection() {
     sectionTitle.className = 'lesson-section-title';
     sectionTitle.textContent = section.label;
 
-    const body = access.blocked ? createBlockedPrompt(access.blocked) : section.render(access.lesson);
+    // The section's heading is passed in, so a section can name what it is showing: the video section uses the video's title.
+    const body = access.blocked ? createBlockedPrompt(access.blocked) : section.render(access.lesson, sectionTitle);
 
     const parts = [titleRow];
     const progressControl = createProgressControl();
@@ -392,7 +490,10 @@ async function loadLesson() {
         backLink.textContent = `Back to ${context.topic_title}`;
         document.title = `${context.title} | ${SITE_NAME}`;
 
-        availableSections = SECTIONS.filter((section) => section.exists(context));
+        // Each section gets its name for this lesson once, here, so the panel and the heading always agree.
+        availableSections = SECTIONS
+            .filter((section) => section.exists(context))
+            .map((section) => ({ ...section, label: section.labelFor(context) }));
 
         showPanel();
         selectSection();

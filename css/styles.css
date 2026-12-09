@@ -20,6 +20,7 @@
     --color-panel-start: #F8FAFC;
     --color-panel-end: #C7D2FE;
     --color-backdrop: rgba(0, 0, 0, 0.5);
+    --color-video-backdrop: #000000;
 
     /* Tints for the cards, the level hero and the badges. */
     --tone-blue-bg: #DBEAFE;
@@ -848,6 +849,63 @@ main.course {
     margin: 0;
     padding: 0;
     list-style: none;
+}
+
+/* The player keeps a 16:9 shape at any width, so on a phone it fills the screen's width with no jump in height.
+   The iframe is stretched over the box, and the backdrop shows behind it while it loads. */
+.video-frame {
+    position: relative;
+    width: 100%;
+    max-width: 56rem;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--color-video-backdrop);
+}
+
+.video-frame iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    /* Bunny's player page doesn't say it's dark, and when an embedded page's colour scheme doesn't match the page around it,
+       the browser paints a white background behind it. Saying "normal" here makes them match, so the black frame shows through. */
+    color-scheme: normal;
+}
+
+/* The list under the player when a lesson has several videos. The one showing is highlighted. */
+.video-picker {
+    display: grid;
+    gap: var(--space-xs);
+    max-width: 56rem;
+    margin: var(--space-md) 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.video-picker button {
+    width: 100%;
+    padding: var(--space-sm) var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.video-picker button:hover {
+    border-color: var(--color-primary);
+}
+
+/* The same attribute that tells a screen reader which video is showing also drives the highlight. */
+.video-picker button[aria-current="true"] {
+    border-color: var(--color-primary);
+    background: var(--tone-blue-bg);
+    color: var(--tone-blue-fg);
+    font-weight: 600;
 }
 
 /* Shown where a lesson would be, when the student can't open it yet. */
