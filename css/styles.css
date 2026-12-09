@@ -841,16 +841,6 @@ main.course {
     overflow-wrap: anywhere;
 }
 
-/* One button per video, stacked, so several videos in a lesson read as a list. */
-.video-list {
-    display: grid;
-    gap: var(--space-sm);
-    justify-items: start;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
 /* The player keeps a 16:9 shape at any width, so on a phone it fills the screen's width with no jump in height.
    The iframe is stretched over the box, and the backdrop shows behind it while it loads. */
 .video-frame {

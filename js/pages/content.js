@@ -13,17 +13,6 @@ let availableSections = [];
 let progressState = 'logged-out';
 let isSavingProgress = false;
 
-// Only web addresses are allowed as video links, so a bad value in the database can't run code when clicked.
-// URL.protocol includes the colon, so it is "https:" and not "https".
-function isSafeVideoLink(link) {
-    try {
-        const { protocol } = new URL(link);
-        return protocol === 'https:' || protocol === 'http:';
-    }
-    catch {
-        return false;
-    }
-}
 
 // Only Bunny's own player is ever put inside the page, and only over https. The server builds the address,
 // and this is a second check, so a bad value in the database can't load another website inside Carivo.
@@ -59,17 +48,6 @@ function createPlayer(video, label) {
 
     frame.append(player);
     return frame;
-}
-
-// A video from before Bunny: its old link, which opens in a new tab. Removed in step 5g-5, once every video is on Bunny.
-function createOldVideoLink(video, index) {
-    const link = document.createElement('a');
-    link.className = 'button';
-    link.href = video.video_link;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = `Watch: ${getVideoLabel(video, index)}`;
-    return link;
 }
 
 function createMessage(text) {
@@ -131,11 +109,9 @@ function renderVideo(lesson, heading) {
 
         heading.textContent = name;
 
+        // Every video is a Bunny video now. The "not available" message only appears if an address fails the safety check.
         if (video.embed_url && isSafeEmbedUrl(video.embed_url)) {
             stage.replaceChildren(createPlayer(video, name));
-        }
-        else if (video.video_link && isSafeVideoLink(video.video_link)) {
-            stage.replaceChildren(createOldVideoLink(video, index));
         }
         else {
             stage.replaceChildren(createMessage(`${name} is not available.`));

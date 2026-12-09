@@ -32,15 +32,15 @@ let isSavingLesson = false;
 // Asks the open editor whether it has changes that aren't saved yet. Replaced each time an editor opens.
 let editorHasChanges = () => false;
 
-// Redraws the open lesson's breadcrumb. Replaced each time an editor opens, and called after every tree redraw,
-// so a renamed topic or a moved section shows in the breadcrumb straight away.
-let refreshEditorPlace = () => { };
-
 // The address the page is showing, so Back and Forward can be undone if the admin decides not to leave.
 let shownAddress = window.location.href;
 
 // Counts lesson loads, so a slow answer for an earlier lesson can't draw over a later one.
 let latestLessonRequest = 0;
+
+// Redraws the open lesson's breadcrumb. Replaced each time an editor opens, and called after every tree redraw,
+// so a renamed topic or a moved section shows in the breadcrumb straight away.
+let refreshEditorPlace = () => {};
 
 // Whether the tree shows its editing controls. Off by default, so browsing the tree stays uncluttered.
 let isEditingStructure = false;
@@ -85,7 +85,6 @@ function createBadge(text, className) {
 function formatDate(value) {
     return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
-
 
 function capitalize(text) {
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -1422,15 +1421,19 @@ function showSubjectSummary(tree) {
 
 // ---------- Video helpers ----------
 
-// A web address starting with http:// or https://, the only kind of video link the server accepts.
-function isWebAddress(value) {
-    if (!/^https?:\/\//i.test(value)) {
-        return false;
+// A rough check before sending: a Bunny video ID, or an https address on Bunny's player.
+// The server does the exact check, including that the video belongs to this library, which the page doesn't know.
+const BUNNY_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BUNNY_VIDEO_MESSAGE = 'Paste a Bunny Stream embed address, or just the video ID.';
+
+function looksLikeBunnyVideo(value) {
+    if (BUNNY_ID_PATTERN.test(value)) {
+        return true;
     }
 
     try {
-        const { protocol } = new URL(value);
-        return protocol === 'https:' || protocol === 'http:';
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.hostname.endsWith('.mediadelivery.net');
     }
     catch {
         return false;
@@ -1438,6 +1441,7 @@ function isWebAddress(value) {
 }
 
 // The list of a lesson's videos, with adding, renaming, moving and removing. Each change is saved to the server at once.
+// Every video is a Bunny Stream video: an admin pastes its embed address or video ID.
 // onChange is told the new list after every change, so the rest of the editor can follow.
 function createVideoManager(lessonId, initialVideos, onChange) {
     let videos = initialVideos.map((video) => ({ ...video }));
@@ -1456,7 +1460,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
 
     const hint = document.createElement('p');
     hint.className = 'admin-empty';
-    hint.textContent = 'Each change to a video is saved as soon as you press its button.';
+    hint.textContent = 'Upload videos in Bunny Stream first, then paste each one\'s embed address here. Each change is saved as soon as you press its button.';
 
     const list = document.createElement('ul');
     list.className = 'admin-video-list';
@@ -1476,14 +1480,14 @@ function createVideoManager(lessonId, initialVideos, onChange) {
     addHeading.textContent = 'Add a video';
 
     const addTitle = createTextInput('New video title', 'Title (optional)', TITLE_MAX_LENGTH);
-    const addLink = createTextInput('New video link', 'https://...', VIDEO_LINK_MAX_LENGTH);
+    const addSource = createTextInput('New video: Bunny embed address or video ID', 'Bunny embed address or video ID', VIDEO_LINK_MAX_LENGTH);
     const addButton = createButton('Add video', 'button button-small', 'submit');
 
     const addMessage = document.createElement('p');
     addMessage.className = 'form-message';
     addMessage.setAttribute('role', 'status');
 
-    addForm.append(addHeading, addTitle, addLink, addButton, addMessage);
+    addForm.append(addHeading, addTitle, addSource, addButton, addMessage);
     section.append(heading, hint, list, emptyNote, listMessage, addForm);
 
     // ----- Messages: under the item they are about, and floating over the page -----
@@ -1569,7 +1573,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
     }
 
     function hasChanges() {
-        return rows.some((row) => row.isDirty()) || addTitle.value.trim() !== '' || addLink.value.trim() !== '';
+        return rows.some((row) => row.isDirty()) || addTitle.value.trim() !== '' || addSource.value.trim() !== '';
     }
 
     // ----- Showing what changed -----
@@ -1713,8 +1717,8 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         const titleInput = createTextInput(`${label} title`, 'Title (optional)', TITLE_MAX_LENGTH);
         titleInput.value = video.title ?? '';
 
-        const linkInput = createTextInput(`${label} link`, 'https://...', VIDEO_LINK_MAX_LENGTH);
-        linkInput.value = video.video_link;
+        const sourceInput = createTextInput(`${label}: Bunny embed address or video ID`, 'Bunny embed address or video ID', VIDEO_LINK_MAX_LENGTH);
+        sourceInput.value = video.bunny_video_id ?? '';
 
         const actions = document.createElement('div');
         actions.className = 'admin-video-actions';
@@ -1723,6 +1727,15 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         const upButton = createButton('Move up', 'button button-secondary button-small');
         const downButton = createButton('Move down', 'button button-secondary button-small');
         const removeButton = createButton('Remove', 'button button-secondary button-danger button-small');
+
+        // Opens Bunny's player in a new tab, to check it's the right video. Only a Bunny video has a player address.
+        const previewLink = document.createElement('a');
+        previewLink.className = 'button button-secondary button-small';
+        previewLink.href = video.embed_url ?? '#';
+        previewLink.target = '_blank';
+        previewLink.rel = 'noopener noreferrer';
+        previewLink.textContent = 'Preview';
+        previewLink.hidden = !video.embed_url;
 
         upButton.dataset.action = 'up';
         downButton.dataset.action = 'down';
@@ -1737,8 +1750,8 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         rowMessage.className = 'form-message';
         rowMessage.setAttribute('role', 'status');
 
-        actions.append(saveButton, upButton, downButton, removeButton);
-        form.append(name, titleInput, linkInput, actions, rowMessage);
+        actions.append(saveButton, previewLink, upButton, downButton, removeButton);
+        form.append(name, titleInput, sourceInput, actions, rowMessage);
         item.append(form);
 
         const row = {
@@ -1746,7 +1759,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
             label,
             element: item,
             message: rowMessage,
-            isDirty: () => titleInput.value.trim() !== (video.title ?? '') || linkInput.value.trim() !== video.video_link
+            isDirty: () => titleInput.value.trim() !== (video.title ?? '') || sourceInput.value.trim() !== (video.bunny_video_id ?? '')
         };
 
         rows.push(row);
@@ -1762,12 +1775,19 @@ function createVideoManager(lessonId, initialVideos, onChange) {
             clearOwner(item, rowMessage);
 
             const title = titleInput.value.trim();
-            const link = linkInput.value.trim();
+            const source = sourceInput.value.trim();
+            const sourceChanged = source !== (video.bunny_video_id ?? '');
 
-            if (!isWebAddress(link)) {
-                linkInput.setAttribute('aria-invalid', 'true');
-                linkInput.focus({ preventScroll: true });
-                fail(item, rowMessage, label, 'A video link must be a web address starting with http:// or https://.');
+            if (sourceChanged && !looksLikeBunnyVideo(source)) {
+                sourceInput.setAttribute('aria-invalid', 'true');
+                sourceInput.focus({ preventScroll: true });
+                fail(item, rowMessage, label, BUNNY_VIDEO_MESSAGE);
+                return;
+            }
+
+            // A new source redraws the list (the Preview link changes), which would throw away
+            // what is typed in other rows, so it waits until they are saved, like moving does.
+            if (sourceChanged && refuseWhileEditing(row)) {
                 return;
             }
 
@@ -1778,8 +1798,8 @@ function createVideoManager(lessonId, initialVideos, onChange) {
                 changes.title = title === '' ? null : title;
             }
 
-            if (link !== video.video_link) {
-                changes.video_link = link;
+            if (sourceChanged) {
+                changes.bunny_video = source;
             }
 
             if (Object.keys(changes).length === 0) {
@@ -1799,12 +1819,21 @@ function createVideoManager(lessonId, initialVideos, onChange) {
                 return;
             }
 
-            video.title = result.title;
-            video.video_link = result.video_link;
-            titleInput.value = video.title ?? '';
-            linkInput.value = video.video_link;
+            // The server's answer is the truth: the stored ID (always lower case) and its player address.
+            Object.assign(video, result);
 
-            succeed(rowMessage, `${label} saved.`);
+            if (sourceChanged) {
+                renderRows();
+                flashRow(video.id);
+
+                const newRow = rows.find((entry) => entry.videoId === video.id);
+                succeed(newRow.message, `${label} saved.`);
+            }
+            else {
+                titleInput.value = video.title ?? '';
+                succeed(rowMessage, `${label} saved.`);
+            }
+
             onChange(videos);
         });
 
@@ -1837,16 +1866,17 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         }
 
         const title = addTitle.value.trim();
-        const link = addLink.value.trim();
+        const source = addSource.value.trim();
 
-        if (!isWebAddress(link)) {
-            addLink.setAttribute('aria-invalid', 'true');
-            addLink.focus({ preventScroll: true });
-            fail(addForm, addMessage, 'New video', 'A video link must be a web address starting with http:// or https://.');
+        // The page catches obvious mistakes, so they don't cost a request. The server checks the video belongs to this library.
+        if (!looksLikeBunnyVideo(source)) {
+            addSource.setAttribute('aria-invalid', 'true');
+            addSource.focus({ preventScroll: true });
+            fail(addForm, addMessage, 'New video', BUNNY_VIDEO_MESSAGE);
             return;
         }
 
-        const body = title === '' ? { video_link: link } : { title, video_link: link };
+        const body = title === '' ? { bunny_video: source } : { title, bunny_video: source };
 
         const result = await run({
             label: 'New video',
@@ -1864,7 +1894,7 @@ function createVideoManager(lessonId, initialVideos, onChange) {
         renderRows();
 
         addTitle.value = '';
-        addLink.value = '';
+        addSource.value = '';
 
         // Focus stays where it was, so several videos can be added one after another.
         flashRow(result.id);
@@ -2455,7 +2485,7 @@ async function openLesson(lessonId) {
     const request = latestLessonRequest;
 
     editorHasChanges = () => false;
-    refreshEditorPlace = () => { };
+    refreshEditorPlace = () => {};
 
     const heading = document.createElement('h1');
     heading.textContent = 'Edit lesson';
@@ -2515,7 +2545,7 @@ function selectLesson(lessonId) {
 
     if (!found) {
         editorHasChanges = () => false;
-        refreshEditorPlace = () => { };
+        refreshEditorPlace = () => {};
         panel.querySelector('[data-overview]')?.setAttribute('aria-current', 'page');
         showSubjectSummary(currentTree);
         return;
