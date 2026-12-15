@@ -898,6 +898,37 @@ main.course {
     font-weight: 600;
 }
 
+/* A tick beside a part the student has finished: a section in the panel, or a video in the list. */
+.part-done {
+    margin-left: var(--space-xs);
+    color: var(--tone-green-fg);
+    font-weight: 700;
+}
+
+/* On a highlighted item, the tick takes the item's own text colour, so it stays readable. */
+.course-panel [aria-current="page"] .part-done,
+.video-picker button[aria-current="true"] .part-done {
+    color: inherit;
+}
+
+/* How much of a video is watched, or whether the notes are read. An empty line takes no room. */
+.video-progress,
+.notes-progress {
+    margin: var(--space-sm) 0 0;
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+}
+
+.video-progress:empty,
+.notes-progress:empty {
+    display: none;
+}
+
+/* An invisible line after the last word of the notes. When it scrolls into view, the student has reached the end. */
+.notes-end {
+    height: 1px;
+}
+
 /* Shown where a lesson would be, when the student can't open it yet. */
 .lesson-prompt {
     display: grid;
