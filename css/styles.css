@@ -758,6 +758,42 @@ main.course {
     color: var(--color-text-muted);
 }
 
+/* A section's percentage, beside its name in the panel. */
+.module-progress {
+    margin-left: var(--space-sm);
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
+/* The Continue button, in the panel under the progress bar and at the top of the subject's overview. */
+.continue-block {
+    display: grid;
+    gap: var(--space-xs);
+    justify-items: start;
+    margin: 0 0 var(--space-md);
+}
+
+.course-main .continue-block {
+    margin-top: var(--space-md);
+}
+
+/* A long lesson title wraps inside the narrow panel instead of stretching it. */
+.continue-block .button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.continue-label,
+.continue-topic {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+}
+
+.continue-label {
+    font-weight: 600;
+}
 
 /* The lesson rows. The number comes from a CSS counter, so it restarts for every list and never has to be typed. */
 .lesson-list {

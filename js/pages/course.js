@@ -15,6 +15,9 @@ let hasProgress = false;
 let completedLessonIds = new Set();
 let completedByTopic = new Map();
 
+// Where the Continue button points, as GET /subjects/:id/continue answered. Null when logged out or the request failed.
+let continueAnswer = null;
+
 // A missing or malformed topic means "no topic chosen".
 function readActiveTopicId() {
     const value = new URLSearchParams(window.location.search).get('topic');
@@ -66,12 +69,104 @@ function createOverallProgress(outline) {
     return block;
 }
 
+// A section's share of finished lessons, worked out from its topics. Null until the student has finished one,
+// so a fresh course isn't a column of "0%".
+function getModulePercent(moduleRow) {
+    const total = moduleRow.topics.reduce((sum, topic) => sum + topic.lesson_count, 0);
+    const done = moduleRow.topics.reduce((sum, topic) => sum + (completedByTopic.get(topic.id) ?? 0), 0);
+
+    return done > 0 ? getPercent(done, total) : null;
+}
+
+const CONTINUE_WORDS = {
+    start: 'Start the first lesson',
+    continue: 'Continue where you left off',
+    next: 'Next lesson'
+};
+
+// The Continue button: a link to the lesson the server picked, with its topic under it. A finished subject gets a
+// short line instead. Anything else (logged out, nothing published, the request failed) gets nothing.
+function createContinueBlock() {
+    if (!continueAnswer) {
+        return null;
+    }
+
+    const block = document.createElement('div');
+    block.className = 'continue-block';
+
+    if (continueAnswer.kind === 'done') {
+        const finished = document.createElement('p');
+        finished.className = 'continue-label';
+        finished.textContent = 'You have completed every lesson in this subject.';
+        block.append(finished);
+        return block;
+    }
+
+    const words = CONTINUE_WORDS[continueAnswer.kind];
+
+    if (!words || !continueAnswer.lesson) {
+        return null;
+    }
+
+    const label = document.createElement('p');
+    label.className = 'continue-label';
+    label.textContent = words;
+
+    const link = document.createElement('a');
+    link.className = 'button continue-link';
+    link.href = `content.html?subtopic=${continueAnswer.lesson.id}`;
+    link.textContent = continueAnswer.lesson.title;
+    // Read as one sentence, like "Continue where you left off: Fractions".
+    link.setAttribute('aria-label', `${words}: ${continueAnswer.lesson.title}`);
+
+    const topic = document.createElement('p');
+    topic.className = 'continue-topic';
+    topic.textContent = continueAnswer.lesson.topic_title;
+
+    block.append(label, link, topic);
+    return block;
+}
+
+// Where the Continue button should go. Like progress, it's secondary, so a failure here never stops the course page.
+async function loadContinue(subjectId) {
+    if (!isLoggedIn()) {
+        return null;
+    }
+
+    try {
+        const response = await fetch(`${API_URL}/subjects/${subjectId}/continue`, { headers: buildRequestHeaders() });
+
+        if (response.status === 401) {
+            clearToken();
+            return null;
+        }
+
+        return response.ok ? await response.json() : null;
+    }
+    catch (err) {
+        console.error(err);
+        return null;
+    }
+}
+
 function createModule(outline, moduleRow, index, moduleLabel) {
     const details = document.createElement('details');
     details.className = 'course-module';
 
     const summary = document.createElement('summary');
     summary.textContent = `${moduleLabel} ${index + 1}: ${moduleRow.title}`;
+
+    // Like topics, a section only shows a percentage once the student has finished a lesson in it.
+    if (hasProgress) {
+        const percent = getModulePercent(moduleRow);
+
+        if (percent !== null) {
+            const badge = document.createElement('span');
+            badge.className = 'module-progress';
+            badge.textContent = `${percent}%`;
+            summary.append(badge);
+        }
+    }
 
     const list = document.createElement('ol');
     list.className = 'course-topics';
@@ -139,6 +234,12 @@ function showPanel(outline) {
         parts.push(overall);
     }
 
+    const continueBlock = createContinueBlock();
+
+    if (continueBlock) {
+        parts.push(continueBlock);
+    }
+
     parts.push(aboutLink, ...modules);
     panelContent.replaceChildren(...parts);
 
@@ -153,6 +254,13 @@ function showOverview(outline) {
     const heading = document.createElement('h1');
     heading.textContent = outline.name;
     mainArea.replaceChildren(heading);
+
+    // On a phone the panel is in a drawer, so the overview has its own Continue button.
+    const continueBlock = createContinueBlock();
+
+    if (continueBlock) {
+        mainArea.append(continueBlock);
+    }
 
     if (outline.description) {
         const description = document.createElement('p');
@@ -347,12 +455,15 @@ async function loadCourse() {
 
     try {
         // The outline and the student's progress don't depend on each other, so they load together.
-        const [outline, progress] = await Promise.all([
+        const [outline, progress, continueResult] = await Promise.all([
             fetchJson(`${API_URL}/subjects/${subjectId}/outline`),
-            loadProgress(subjectId)
+            loadProgress(subjectId),
+            loadContinue(subjectId)
         ]);
 
         currentOutline = outline;
+
+        continueAnswer = continueResult;
 
         if (progress) {
             setProgress(progress);
@@ -379,7 +490,8 @@ async function loadCourse() {
 
 // One listener for the whole panel, instead of one per link.
 panel.addEventListener('click', (event) => {
-    const link = event.target.closest('a');
+    // Only topic and overview links switch the page in place. Any other link (like Continue) opens normally.
+    const link = event.target.closest('a[data-topic-id], a[data-about]');
 
     // Clicks meant for a new tab or window keep their normal behaviour.
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
