@@ -869,12 +869,49 @@ main.course {
     font-size: 1.25rem;
 }
 
-/* pre-wrap keeps the line breaks you type in the notes, and the line length stays readable. */
+/* The notes keep a readable line length. */
 .lesson-notes-text {
     max-width: 65ch;
     line-height: 1.7;
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+/* Formatted notes. The space between blocks comes from the paragraphs, headings and lists themselves. */
+.lesson-notes-text p {
+    margin: 0 0 var(--space-md);
+}
+
+.lesson-notes-text h3 {
+    margin: var(--space-lg) 0 var(--space-sm);
+    font-size: 1.125rem;
+}
+
+.lesson-notes-text h4 {
+    margin: var(--space-md) 0 var(--space-xs);
+    font-size: 1rem;
+}
+
+.lesson-notes-text ul,
+.lesson-notes-text ol {
+    margin: 0 0 var(--space-md);
+    padding-left: var(--space-lg);
+}
+
+.lesson-notes-text li + li {
+    margin-top: var(--space-xs);
+}
+
+/* A formula on its own line is centred, and scrolls sideways on a narrow screen instead of spilling out of the page. */
+.notes-maths-display {
+    margin: var(--space-md) 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    text-align: center;
+}
+
+/* If KaTeX didn't load, a formula shows as its plain text in a code font, so it still reads as maths. */
+.notes-maths.is-plain {
+    font-family: monospace;
 }
 
 /* The player keeps a 16:9 shape at any width, so on a phone it fills the screen's width with no jump in height.

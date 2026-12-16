@@ -510,9 +510,9 @@ function renderNotes(lesson) {
     const section = document.createElement('div');
     section.className = 'lesson-notes';
 
-    const notes = document.createElement('div');
-    notes.className = 'lesson-notes-text';
-    notes.textContent = lesson.note_content;
+    // The notes' marks (headings, lists, bold, maths) become elements here. See notes-format.js.
+    const notes = formatNotes(lesson.note_content);
+    notes.classList.add('lesson-notes-text');
     section.append(notes);
 
     if (trackingState !== 'tracking' || !lessonProgress?.notes) {
