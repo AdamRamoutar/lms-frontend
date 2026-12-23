@@ -47,6 +47,22 @@ function createMaths(tex, isDisplay) {
     return element;
 }
 
+// Whether KaTeX can read a formula. Used by the editor's maths builder before it inserts anything.
+// Without KaTeX there is nothing to check against, so the formula is accepted and the server stores it as typed.
+function isReadableMaths(tex) {
+    if (!canDrawMaths()) {
+        return true;
+    }
+
+    try {
+        katex.renderToString(tex, { ...KATEX_OPTIONS, throwOnError: true });
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+
 function isLetterOrDigit(character) {
     return character !== undefined && /[\p{L}\p{N}]/u.test(character);
 }
@@ -100,6 +116,11 @@ function findEmphasisEnd(text, start, mark) {
                 continue;
             }
 
+            // In ***word*** (bold and italic), the bold closes on the last two stars, after the italic's own star.
+            if (mark === '**' && text[index + 2] === '*') {
+                continue;
+            }
+
             const isValidEnd = !isSpace(text[index - 1]) && !isLetterOrDigit(text[index + mark.length]);
 
             if (isValidEnd) {
@@ -113,7 +134,9 @@ function findEmphasisEnd(text, start, mark) {
 
 // Adds one line's words to `parent`, turning **bold**, *italic* and $maths$ into elements.
 // Plain runs of text are collected and added as text nodes, which can never become HTML.
-function appendInline(parent, text) {
+// `offset` is where this text starts in the whole notes, so each formula can record where it came from
+// (the editor uses that to reopen a formula when it's clicked in the preview).
+function appendInline(parent, text, offset = 0) {
     let plain = '';
 
     function flushPlain() {
@@ -138,7 +161,9 @@ function appendInline(parent, text) {
 
             if (end !== -1) {
                 flushPlain();
-                parent.append(createMaths(text.slice(index + 1, end), false));
+                const maths = createMaths(text.slice(index + 1, end), false);
+                markSource(maths, offset + index, offset + end + 1);
+                parent.append(maths);
                 index = end;
                 continue;
             }
@@ -151,7 +176,7 @@ function appendInline(parent, text) {
             if (end !== -1) {
                 flushPlain();
                 const element = document.createElement(mark === '**' ? 'strong' : 'em');
-                appendInline(element, text.slice(index + mark.length, end));
+                appendInline(element, text.slice(index + mark.length, end), offset + index + mark.length);
                 parent.append(element);
                 index = end + mark.length - 1;
                 continue;
@@ -171,7 +196,13 @@ function appendInline(parent, text) {
     flushPlain();
 }
 
-// A paragraph made of one or more lines, with the line breaks kept.
+// Records which characters of the notes a formula was made from, as "from start, up to but not including end".
+function markSource(element, start, end) {
+    element.dataset.sourceStart = String(start);
+    element.dataset.sourceEnd = String(end);
+}
+
+// A paragraph made of one or more lines, with the line breaks kept. Each line is { text, offset }.
 function createParagraph(lines) {
     const paragraph = document.createElement('p');
 
@@ -180,12 +211,13 @@ function createParagraph(lines) {
             paragraph.append(document.createElement('br'));
         }
 
-        appendInline(paragraph, line);
+        appendInline(paragraph, line.text, line.offset);
     });
 
     return paragraph;
 }
 
+// Each item is { text, offset }.
 function createList(type, items, firstNumber) {
     const list = document.createElement(type);
 
@@ -195,31 +227,31 @@ function createList(type, items, firstNumber) {
 
     items.forEach((itemText) => {
         const item = document.createElement('li');
-        appendInline(item, itemText);
+        appendInline(item, itemText.text, itemText.offset);
         list.append(item);
     });
 
     return list;
 }
 
-// Reads a $$ block starting at line `start`. Returns { tex, nextLine } or null when it never closes,
+// Reads a $$ block starting at line `start`. Returns { tex, nextLine, lastLine } or null when it never closes,
 // in which case the lines are treated as ordinary text.
-function readDisplayMaths(lines, start) {
-    const first = lines[start].trim();
+function readDisplayMaths(trimmedLines, start) {
+    const first = trimmedLines[start];
 
     // $$ x^2 $$ on one line.
     if (first.length > 4 && first.endsWith('$$')) {
-        return { tex: first.slice(2, -2).trim(), nextLine: start + 1 };
+        return { tex: first.slice(2, -2).trim(), nextLine: start + 1, lastLine: start };
     }
 
     const parts = [first.slice(2)];
 
-    for (let index = start + 1; index < lines.length; index += 1) {
-        const line = lines[index].trim();
+    for (let index = start + 1; index < trimmedLines.length; index += 1) {
+        const line = trimmedLines[index];
 
         if (line.endsWith('$$')) {
             parts.push(line.slice(0, -2));
-            return { tex: parts.join('\n').trim(), nextLine: index + 1 };
+            return { tex: parts.join('\n').trim(), nextLine: index + 1, lastLine: index };
         }
 
         parts.push(line);
@@ -228,19 +260,21 @@ function readDisplayMaths(lines, start) {
     return null;
 }
 
-// Collects the lines of one list (bullet or numbered) from `start`, stopping at the first line that isn't an item.
-function readListItems(lines, start, pattern, textGroup) {
+// Collects the items of one list (bullet or numbered) from `start`, stopping at the first line that isn't an item.
+// Each item's text is the end of its trimmed line, so where it starts in the notes is worked out from the line's end.
+function readListItems(trimmedLines, start, pattern, textGroup, getTrimmedStart) {
     const items = [];
     let index = start;
 
-    while (index < lines.length) {
-        const match = lines[index].match(pattern);
+    while (index < trimmedLines.length) {
+        const match = trimmedLines[index].match(pattern);
 
         if (!match) {
             break;
         }
 
-        items.push(match[textGroup]);
+        const text = match[textGroup];
+        items.push({ text, offset: getTrimmedStart(index) + trimmedLines[index].length - text.length });
         index += 1;
     }
 
@@ -249,12 +283,26 @@ function readListItems(lines, start, pattern, textGroup) {
 
 // The whole of a lesson's notes as one element, ready to put on the page.
 // Headings are h3 and h4, because the page already has the lesson (h1) and the section (h2).
+// Every formula records where it came from in the notes (data-source-start and data-source-end).
 function formatNotes(noteText) {
     const container = document.createElement('div');
     container.className = 'notes-formatted';
 
-    const lines = String(noteText ?? '').replace(/\r\n?/g, '\n').split('\n');
+    const text = String(noteText ?? '').replace(/\r\n?/g, '\n');
+    const lines = text.split('\n');
     const trimmedLines = lines.map((line) => line.trim());
+
+    // Where each line starts in the notes, and where its trimmed text starts.
+    const lineStarts = [];
+    let position = 0;
+
+    lines.forEach((line) => {
+        lineStarts.push(position);
+        position += line.length + 1;
+    });
+
+    const getTrimmedStart = (index) => lineStarts[index] + (lines[index].length - lines[index].trimStart().length);
+
     let paragraphLines = [];
 
     function closeParagraph() {
@@ -267,7 +315,6 @@ function formatNotes(noteText) {
     let index = 0;
 
     while (index < lines.length) {
-        const line = lines[index];
         const trimmed = trimmedLines[index];
 
         if (trimmed === '') {
@@ -281,18 +328,20 @@ function formatNotes(noteText) {
         if (heading) {
             closeParagraph();
             const element = document.createElement(heading[1].length === 1 ? 'h3' : 'h4');
-            appendInline(element, heading[2]);
+            appendInline(element, heading[2], getTrimmedStart(index) + trimmed.length - heading[2].length);
             container.append(element);
             index += 1;
             continue;
         }
 
         if (trimmed.startsWith('$$')) {
-            const block = readDisplayMaths(lines, index);
+            const block = readDisplayMaths(trimmedLines, index);
 
             if (block && block.tex !== '') {
                 closeParagraph();
-                container.append(createMaths(block.tex, true));
+                const maths = createMaths(block.tex, true);
+                markSource(maths, getTrimmedStart(index), getTrimmedStart(block.lastLine) + trimmedLines[block.lastLine].length);
+                container.append(maths);
                 index = block.nextLine;
                 continue;
             }
@@ -300,7 +349,7 @@ function formatNotes(noteText) {
 
         if (BULLET_PATTERN.test(trimmed)) {
             closeParagraph();
-            const list = readListItems(trimmedLines, index, BULLET_PATTERN, 1);
+            const list = readListItems(trimmedLines, index, BULLET_PATTERN, 1, getTrimmedStart);
             container.append(createList('ul', list.items, 1));
             index = list.nextLine;
             continue;
@@ -310,13 +359,13 @@ function formatNotes(noteText) {
 
         if (numbered) {
             closeParagraph();
-            const list = readListItems(trimmedLines, index, NUMBERED_PATTERN, 2);
+            const list = readListItems(trimmedLines, index, NUMBERED_PATTERN, 2, getTrimmedStart);
             container.append(createList('ol', list.items, Number(numbered[1])));
             index = list.nextLine;
             continue;
         }
 
-        paragraphLines.push(line);
+        paragraphLines.push({ text: lines[index], offset: lineStarts[index] });
         index += 1;
     }
 

@@ -1213,6 +1213,47 @@ main.course {
     user-select: none;
 }
 
+/* ----- Hiding the panel (admin content page) ----- */
+
+/* "Back to admin" on the left, and the Hide panel button on the right. */
+.admin-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+}
+
+.panel-hide-toggle {
+    margin-bottom: var(--space-md);
+    padding: var(--space-xs) var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+
+.panel-hide-toggle:hover {
+    border-color: var(--color-primary);
+}
+
+/* Hidden, the panel and its divider go, and the editor takes the whole width. Only on larger screens: on a phone
+   the panel is a drawer, with its own button. .is-resizable is listed too, so this wins over the resizer's columns. */
+@media (min-width: 48.0625rem) {
+    .course-layout.is-panel-hidden,
+    .course-layout.is-resizable.is-panel-hidden {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .course-layout.is-panel-hidden > .course-panel,
+    .course-layout.is-panel-hidden > .panel-resizer {
+        display: none;
+    }
+}
+
 /* ----- The admin home ----- */
 
 /* The Continue and Content buttons side by side, wrapping onto two lines on a narrow screen. */
@@ -1762,8 +1803,13 @@ main.course {
 }
 
 .admin-form {
-    max-width: 44rem;
+    max-width: 72rem;
     margin-top: var(--space-lg);
+}
+
+/* The form is wider now, to fit the notes preview, so the title box keeps a comfortable width. */
+.admin-form input[type="text"] {
+    max-width: 44rem;
 }
 
 /* The global rule makes submit buttons full width, so this one is sized to its text. */
@@ -1775,6 +1821,164 @@ main.course {
 .admin-form textarea {
     min-height: 12rem;
     resize: vertical;
+}
+
+/* The notes editor: writing and preview side by side when there's room, stacked when there isn't. */
+.notes-editor {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: var(--space-md);
+    align-items: start;
+}
+
+.notes-editor-writing {
+    min-width: 0;
+}
+
+.notes-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-xs);
+}
+
+.notes-tool-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+}
+
+/* Pushed to the right end of the toolbar, apart from the formatting buttons. */
+.notes-preview-toggle {
+    margin-left: auto;
+}
+
+.notes-tool {
+    min-width: 2.25rem;
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+
+.notes-tool:hover {
+    border-color: var(--color-primary);
+}
+
+/* The B and I buttons look like what they do. */
+.notes-tool[aria-label^="Bold"] {
+    font-weight: 700;
+}
+
+.notes-tool[aria-label^="Italic"] {
+    font-style: italic;
+}
+
+/* The symbols panel opens under its button, over the box. */
+.notes-symbols {
+    position: relative;
+}
+
+.notes-symbols-panel {
+    position: absolute;
+    top: calc(100% + var(--space-xs));
+    left: 0;
+    z-index: 20;
+    display: grid;
+    grid-template-columns: repeat(4, 2.25rem);
+    gap: var(--space-xs);
+    padding: var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+}
+
+/* The preview looks like a page, and scrolls by itself for long notes so the Save button stays close. */
+.notes-preview {
+    max-height: 32rem;
+    overflow-y: auto;
+    padding: var(--space-md);
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+}
+
+.notes-preview-label {
+    margin: 0 0 var(--space-sm);
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.notes-preview-empty {
+    margin: 0;
+    color: var(--color-text-muted);
+}
+
+/* In the preview, any maths can be clicked (or reached with Tab) to open it in the maths builder. */
+.notes-maths.is-editable {
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.notes-maths.is-editable:hover {
+    background: var(--tone-blue-bg);
+}
+
+/* What a smart paste did, under the notes box. It takes no room when there's nothing to say. */
+.notes-paste-note {
+    margin: var(--space-xs) 0 0;
+    color: var(--color-success);
+    font-size: 0.875rem;
+}
+
+.notes-paste-note:empty {
+    display: none;
+}
+
+/* ----- The maths builder ----- */
+
+/* A little wider than the delete confirmation, to fit a formula. */
+.maths-dialog {
+    width: min(34rem, calc(100vw - 2 * var(--space-md)));
+}
+
+.maths-hint {
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+}
+
+/* The maths code box reads like code, so the symbols are easy to tell apart. */
+.maths-code {
+    font-family: monospace;
+    resize: vertical;
+}
+
+/* How the maths will look, drawn live as the boxes are filled in. A long formula scrolls sideways. */
+.maths-preview {
+    display: grid;
+    place-items: center;
+    min-height: 4.5rem;
+    margin-bottom: var(--space-sm);
+    padding: var(--space-md);
+    overflow-x: auto;
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    font-size: 1.25rem;
+}
+
+.maths-preview .notes-preview-empty {
+    font-size: 0.875rem;
+}
+
+.maths-preview .notes-maths-display {
+    margin: 0;
 }
 
 /* A checkbox next to its text, and not a full-width box like the text inputs. */
@@ -2080,7 +2284,12 @@ textarea[aria-invalid="true"] {
     .panel-resizer {
         display: none;
     }
+
+    .panel-hide-toggle {
+        display: none;
+    }
 }
+
 /* ---------- Login and register ---------- */
 
 /* The base rule for main limits its width. A class is more specific than an element name, so this page opts out. */

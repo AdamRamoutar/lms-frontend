@@ -22,6 +22,9 @@ const PANEL_MAX_WIDTH = 640;
 const EDITOR_MIN_WIDTH = 420;
 const PANEL_KEY_STEP = 16;
 
+// Whether the admin hid the content panel, remembered like its width.
+const PANEL_HIDDEN_KEY = `${SITE_NAME}_admin_panel_hidden`;
+
 // The subject's whole structure, as the server last sent it. The tree on the page is always drawn from this.
 let currentTree = null;
 
@@ -44,6 +47,10 @@ let refreshEditorPlace = () => {};
 
 // Whether the tree shows its editing controls. Off by default, so browsing the tree stays uncluttered.
 let isEditingStructure = false;
+
+// Brings the panel back if the admin hid it, so "Show in structure" always has something to show.
+// setUpPanelHiding replaces it; until then there is nothing to bring back.
+let showHiddenPanel = () => {};
 
 // Closes whichever inline form (Add or Rename) is open, so only one is open at a time.
 let closeOpenForm = null;
@@ -649,9 +656,11 @@ function describeLessonPlace(lessonId) {
     return [`${moduleLabel} ${sectionNumber}: ${found.moduleRow.title}`, `${topicNumber}. ${found.topic.title}`];
 }
 
-// On a phone the tree is inside the drawer, so the drawer is opened first by pressing its own button.
-// Pressing the real button lets drawer.js handle the backdrop, focus and Escape, as it always does.
+// Makes sure the tree can be seen. A panel the admin hid comes back. On a phone the tree is inside the drawer,
+// so the drawer is opened by pressing its own button, which lets drawer.js handle the backdrop, focus and Escape.
 function openDrawerIfUsed() {
+    showHiddenPanel();
+
     const drawerToggle = document.querySelector('.drawer-toggle');
     const drawerIsUsed = drawerToggle && getComputedStyle(drawerToggle).display !== 'none';
 
@@ -2019,13 +2028,26 @@ function showLessonEditor(lesson) {
     notesInput.setAttribute('aria-describedby', 'lesson-notes-error');
 
     const notesHint = document.createElement('small');
-    notesHint.textContent = 'Plain text for now. Maths and formatting come later.';
+    notesHint.textContent = 'Use the buttons, or type the marks yourself: **bold**, *italic*, # heading, - list, 1. list, $maths$. '
+        + 'Type \\$ for a dollar sign. Pasting from Word or Google Docs keeps headings, lists, bold and italic.';
 
     const notesError = document.createElement('p');
     notesError.className = 'form-message';
     notesError.id = 'lesson-notes-error';
 
-    notesField.append(notesLabel, notesInput, notesHint, notesError);
+    // The toolbar types marks into the box, the maths buttons open the maths builder, a formatted paste keeps its
+    // formatting (and says so in the paste note), and the preview shows the notes as students will see them.
+    const notesTools = createNotesEditor(notesInput);
+
+    const notesWriting = document.createElement('div');
+    notesWriting.className = 'notes-editor-writing';
+    notesWriting.append(notesTools.toolbar, notesInput, notesTools.pasteNote, notesHint, notesError);
+
+    const notesLayout = document.createElement('div');
+    notesLayout.className = 'notes-editor';
+    notesLayout.append(notesWriting, notesTools.preview);
+
+    notesField.append(notesLabel, notesLayout);
 
     const freeLabel = document.createElement('label');
     freeLabel.className = 'admin-checkbox';
@@ -2220,6 +2242,8 @@ function showLessonEditor(lesson) {
 
         if (notesInput.value !== savedLesson.notes) {
             notesInput.value = savedLesson.notes;
+            // Changing the box from code doesn't fire an input event, so the preview is told directly.
+            notesTools.refreshPreview();
         }
 
         freeInput.checked = savedLesson.isFree;
@@ -2564,7 +2588,64 @@ function selectLesson(lessonId) {
     openLesson(found.lesson.id);
 }
 
-// ---------- Resizing the panel ----------
+// ---------- Hiding and resizing the panel ----------
+
+// The Hide panel button beside "Back to admin". Hiding gives the editor the full width. The choice is remembered,
+// like the panel's width. On a phone the panel is a drawer already, so the CSS hides this button there.
+function setUpPanelHiding() {
+    const layout = document.querySelector('.course-layout');
+    const backLink = document.querySelector('.back-link');
+
+    if (!layout || !backLink) {
+        return;
+    }
+
+    const toggle = createButton('Hide panel', 'panel-hide-toggle');
+    toggle.setAttribute('aria-controls', panel.id);
+
+    // The one place that hides or shows the panel, and keeps the button's words and state in step.
+    function setHidden(isHidden) {
+        layout.classList.toggle('is-panel-hidden', isHidden);
+        toggle.textContent = isHidden ? 'Show panel' : 'Hide panel';
+        toggle.setAttribute('aria-expanded', String(!isHidden));
+    }
+
+    function choose(isHidden) {
+        setHidden(isHidden);
+
+        try {
+            localStorage.setItem(PANEL_HIDDEN_KEY, String(isHidden));
+        }
+        catch {
+            // Not saving is fine: the choice still applies for this visit.
+        }
+    }
+
+    toggle.addEventListener('click', () => choose(!layout.classList.contains('is-panel-hidden')));
+
+    showHiddenPanel = () => {
+        if (layout.classList.contains('is-panel-hidden')) {
+            choose(false);
+        }
+    };
+
+    let wasHidden = false;
+
+    try {
+        wasHidden = localStorage.getItem(PANEL_HIDDEN_KEY) === 'true';
+    }
+    catch {
+        // Storage is unavailable, so the panel starts shown.
+    }
+
+    // "Back to admin" and the button share one row.
+    const topRow = document.createElement('div');
+    topRow.className = 'admin-top-row';
+    backLink.before(topRow);
+    topRow.append(backLink, toggle);
+
+    setHidden(wasHidden);
+}
 
 // The width saved last time, or the normal width if there isn't one. Number(null) is 0, so "nothing saved" falls through.
 function readSavedPanelWidth() {
@@ -2839,5 +2920,6 @@ window.addEventListener('beforeunload', (event) => {
     }
 });
 
+setUpPanelHiding();
 setUpPanelResizer();
 loadContentManager();
