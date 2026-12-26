@@ -206,7 +206,9 @@ function countText(count, singular, plural = `${singular}s`) {
     return `${count} ${count === 1 ? singular : plural}`;
 }
 
-// What a lesson holds, in a few words: "notes, 2 videos", "1 video" or "empty". Used by the content tree and the needs attention list.
+// What a lesson holds, in a few words: "notes, 2 videos, 5 quiz questions", "1 video" or "empty".
+// Used by the content tree and the needs attention list.
+// The attention list's rows don't carry question_count yet. undefined isn't > 0, so they simply leave the quiz out.
 function describeLessonContent(lesson) {
     const parts = [];
 
@@ -216,6 +218,10 @@ function describeLessonContent(lesson) {
 
     if (lesson.video_count > 0) {
         parts.push(countText(lesson.video_count, 'video'));
+    }
+
+    if (lesson.question_count > 0) {
+        parts.push(countText(lesson.question_count, 'quiz question'));
     }
 
     return parts.length > 0 ? parts.join(', ') : 'empty';

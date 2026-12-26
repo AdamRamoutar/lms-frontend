@@ -11,6 +11,23 @@ history.scrollRestoration = 'manual';
 const TITLE_MAX_LENGTH = 255;
 const VIDEO_LINK_MAX_LENGTH = 2048;
 
+// The quiz limits. They mirror the server's (QUIZ_* in server.js), so the page can catch a mistake before sending.
+// The server checks again, and its answer is the one that counts.
+const QUIZ_PROMPT_MAX_LENGTH = 2000;
+const QUIZ_EXPLANATION_MAX_LENGTH = 2000;
+const QUIZ_OPTION_MAX_LENGTH = 500;
+const QUIZ_ANSWER_MAX_LENGTH = 100;
+const QUIZ_MIN_OPTIONS = 2;
+const QUIZ_MAX_OPTIONS = 6;
+const QUIZ_MAX_ANSWERS = 10;
+const QUIZ_MAX_QUESTIONS = 100;
+const QUIZ_IMPORT_MAX_LENGTH = 50000;
+
+// Options are lettered A to F, as in the import format.
+const OPTION_LETTERS = 'ABCDEF';
+
+const QUIZ_KIND_NAMES = { choice: 'Multiple choice', short: 'Short answer' };
+
 // The part of the address for each kind of item in the tree, as in /admin/modules/3 or /admin/lessons/12.
 const ROUTE_SEGMENTS = { module: 'modules', topic: 'topics', lesson: 'lessons' };
 
@@ -1147,6 +1164,8 @@ function describeLosses(kind, impact) {
     if (kind === 'lesson') {
         return [
             countText(impact.video_count, 'video'),
+            countText(impact.question_count, 'quiz question'),
+            `${countText(impact.quiz_attempt_count, 'quiz attempt')} by students`,
             `Completed marks from ${countText(impact.students_completed, 'student')}`
         ];
     }
@@ -1157,9 +1176,11 @@ function describeLosses(kind, impact) {
         lines.push(countText(impact.topic_count, 'topic'));
     }
 
+    // The section and topic impact routes count quiz questions but not quiz attempts, so attempts can't be listed here yet.
     lines.push(
         countText(impact.lesson_count, 'lesson'),
         countText(impact.video_count, 'video'),
+        countText(impact.question_count, 'quiz question'),
         `Progress for ${countText(impact.students_affected, 'student')}`
     );
 
@@ -1916,6 +1937,1381 @@ function createVideoManager(lessonId, initialVideos, onChange) {
     return { element: section, hasChanges };
 }
 
+// ---------- Quiz helpers ----------
+
+// A piece of quiz text drawn as students will see it: maths, bold and italic, through the same formatNotes as the notes.
+// lesson-notes-text gives it the study page's look. className adds where it sits (prompt, option, answer...).
+function createQuizText(text, className) {
+    const formatted = formatNotes(text);
+    formatted.classList.add('lesson-notes-text', className);
+    return formatted;
+}
+
+// The accepted answers of a short answer question, each in its own chip, so where one answer ends and the next
+// begins is plain to see. An answer with | in it was almost certainly meant as two: the import only splits on " | "
+// with a space each side, so "0.5|1/2" is one answer that no student would type. A note under it says so.
+function createAnswerChips(answers) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'quiz-answers';
+
+    const label = document.createElement('p');
+    label.className = 'quiz-part-label';
+    label.textContent = answers.length === 1 ? 'Accepted answer' : `Accepted answers (${answers.length})`;
+
+    const list = document.createElement('ul');
+    list.className = 'quiz-answer-list';
+    list.setAttribute('role', 'list');
+
+    answers.forEach((answer) => {
+        const chip = document.createElement('li');
+        chip.className = 'quiz-answer-chip';
+        chip.append(createQuizText(answer, 'quiz-answer-text'));
+        list.append(chip);
+    });
+
+    wrapper.append(label, list);
+
+    answers.filter((answer) => answer.includes('|')).forEach((answer) => {
+        const warning = document.createElement('p');
+        warning.className = 'quiz-answer-warning';
+        warning.textContent = `This is one answer, "${answer}". To accept several answers, put a space on each side of |.`;
+        wrapper.append(warning);
+    });
+
+    return wrapper;
+}
+
+// The options of a multiple choice question, lettered like the import format. The right one says so in words,
+// not only in colour, so it can be read in any theme and by a screen reader.
+function createOptionList(options) {
+    const list = document.createElement('ul');
+    list.className = 'quiz-option-list';
+    list.setAttribute('role', 'list');
+
+    options.forEach((option, index) => {
+        const item = document.createElement('li');
+        item.className = option.is_correct ? 'quiz-option is-correct' : 'quiz-option';
+
+        const letter = document.createElement('span');
+        letter.className = 'quiz-option-letter';
+        letter.textContent = `${OPTION_LETTERS[index]})`;
+
+        item.append(letter, createQuizText(option.text, 'quiz-option-text'));
+
+        if (option.is_correct) {
+            const mark = document.createElement('span');
+            mark.className = 'quiz-right-mark';
+            mark.textContent = '✓ Right answer';
+            item.append(mark);
+        }
+
+        list.append(item);
+    });
+
+    return list;
+}
+
+// One question, read-only, as the teacher wrote it. The question list and the import check both use it,
+// so a question looks the same before and after it is added. label is "Question 3", for example.
+// Works with a saved question and with one the import check read (which has no id yet).
+function createQuestionView(question, label) {
+    const view = document.createElement('div');
+    view.className = 'quiz-question-view';
+
+    const name = document.createElement('p');
+    name.className = 'admin-video-name';
+    name.textContent = `${label} · ${QUIZ_KIND_NAMES[question.kind] ?? question.kind}`;
+
+    view.append(name, createQuizText(question.prompt, 'quiz-prompt'));
+
+    if (question.kind === 'choice') {
+        view.append(createOptionList(question.options));
+    }
+    else {
+        view.append(createAnswerChips(question.accepted_answers));
+    }
+
+    const explanationLabel = document.createElement('p');
+    explanationLabel.className = 'quiz-part-label';
+    explanationLabel.textContent = 'Explanation';
+    view.append(explanationLabel);
+
+    if (question.explanation.trim() === '') {
+        view.append(createEmptyNote('No explanation.'));
+    }
+    else {
+        view.append(createQuizText(question.explanation, 'quiz-explanation'));
+    }
+
+    return view;
+}
+
+// ---------- The question form ----------
+
+// Every box in a question form gets an id of its own, because the compact toolbar and preview point at their box by id,
+// and option rows come and go while the form is open.
+let quizFieldCount = 0;
+
+function nextQuizFieldId(part) {
+    quizFieldCount += 1;
+    return `quiz-${part}-${quizFieldCount}`;
+}
+
+// A box for quiz text: its label, the compact toolbar and preview from notes-editor.js, an optional character count,
+// and a line for problems. name is what a screen reader calls the box ("the question", "option B").
+function createQuizBox({ labelText, name, maxLength, rows, value = '', showCount = true }) {
+    const field = document.createElement('div');
+    field.className = 'form-field quiz-box';
+
+    const textarea = document.createElement('textarea');
+    textarea.id = nextQuizFieldId('text');
+    textarea.rows = rows;
+    textarea.maxLength = maxLength;
+    textarea.value = value;
+
+    const label = document.createElement('label');
+    label.htmlFor = textarea.id;
+    label.textContent = labelText;
+
+    const error = document.createElement('p');
+    error.className = 'form-message';
+    error.id = `${textarea.id}-error`;
+    textarea.setAttribute('aria-describedby', error.id);
+
+    const editor = createNotesEditor(textarea, { isCompact: true, name });
+    field.append(label, editor.area);
+
+    // The toolbar types into the box with an input event too, so the count follows its changes as well.
+    if (showCount) {
+        const count = document.createElement('small');
+        const refreshCount = () => {
+            count.textContent = `${textarea.value.length} / ${maxLength}`;
+        };
+
+        textarea.addEventListener('input', refreshCount);
+        refreshCount();
+        field.append(count);
+    }
+
+    field.append(error);
+
+    // Options are lettered again after one is removed, so their box, toolbar and preview are renamed with them.
+    function rename(newLabel, newName) {
+        label.textContent = newLabel;
+        editor.toolbar.setAttribute('aria-label', `Formatting for ${newName}`);
+        editor.preview.setAttribute('aria-label', `Preview of ${newName}`);
+    }
+
+    return { field, textarea, error, rename };
+}
+
+// The form to add or edit one question. It only builds the form, checks it and reads it: the quiz manager sends it.
+// question is null for a new question. Switching the type only shows or hides the parts, so nothing typed is lost,
+// and only the chosen type's part is sent.
+function createQuestionForm(question, title) {
+    const isNew = question === null;
+
+    const form = document.createElement('form');
+    form.className = 'quiz-form';
+    form.noValidate = true;
+
+    const heading = document.createElement('p');
+    heading.className = 'admin-video-name';
+    heading.textContent = title;
+
+    // Everything that can be typed in or pressed sits in one fieldset, so a save in progress can disable it all at once.
+    // A disabled fieldset doesn't change its controls' own disabled state, so it all comes back as it was.
+    const body = document.createElement('fieldset');
+    body.className = 'quiz-form-body';
+
+    // ----- The type -----
+
+    const kindGroup = document.createElement('fieldset');
+    kindGroup.className = 'quiz-kind';
+
+    const kindLegend = document.createElement('legend');
+    kindLegend.textContent = 'Type of question';
+    kindGroup.append(kindLegend);
+
+    const kindName = nextQuizFieldId('kind');
+    const startKind = question?.kind ?? 'choice';
+    const kindInputs = {};
+
+    Object.entries(QUIZ_KIND_NAMES).forEach(([kind, kindText]) => {
+        const choice = document.createElement('label');
+        choice.className = 'admin-checkbox';
+
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = kindName;
+        input.value = kind;
+        input.checked = kind === startKind;
+
+        const text = document.createElement('span');
+        text.textContent = kindText;
+
+        choice.append(input, text);
+        kindGroup.append(choice);
+        kindInputs[kind] = input;
+    });
+
+    // ----- The question -----
+
+    const promptBox = createQuizBox({
+        labelText: 'Question',
+        name: 'the question',
+        maxLength: QUIZ_PROMPT_MAX_LENGTH,
+        rows: 3,
+        value: question?.prompt ?? ''
+    });
+
+    // ----- The options, for multiple choice -----
+
+    const optionsGroup = document.createElement('fieldset');
+    optionsGroup.className = 'quiz-options';
+
+    const optionsLegend = document.createElement('legend');
+    optionsLegend.textContent = 'Options';
+
+    const optionsHint = document.createElement('small');
+    optionsHint.textContent = `From ${QUIZ_MIN_OPTIONS} to ${QUIZ_MAX_OPTIONS} options. Choose "Right" beside the right one.`;
+
+    const optionsList = document.createElement('div');
+    optionsList.className = 'quiz-option-rows';
+
+    const optionsError = document.createElement('p');
+    optionsError.className = 'form-message';
+
+    const addOptionButton = createButton('Add option', 'button button-secondary button-small');
+
+    optionsGroup.append(optionsLegend, optionsHint, optionsList, optionsError, addOptionButton);
+
+    // One radio group for every option of this form, so exactly one can be the right one.
+    const correctName = nextQuizFieldId('correct');
+    const optionRows = [];
+
+    function relabelOptions() {
+        optionRows.forEach((entry, index) => {
+            const letter = OPTION_LETTERS[index];
+            entry.box.rename(`Option ${letter}`, `option ${letter}`);
+            entry.radio.setAttribute('aria-label', `Option ${letter} is the right answer`);
+            entry.removeButton.setAttribute('aria-label', `Remove option ${letter}`);
+            entry.removeButton.disabled = optionRows.length <= QUIZ_MIN_OPTIONS;
+        });
+
+        addOptionButton.disabled = optionRows.length >= QUIZ_MAX_OPTIONS;
+    }
+
+    function removeOptionRow(entry) {
+        const index = optionRows.indexOf(entry);
+        entry.row.remove();
+        optionRows.splice(index, 1);
+        relabelOptions();
+
+        // The removed row's buttons are gone, so focus goes to the option that took its place.
+        optionRows[Math.min(index, optionRows.length - 1)].box.textarea.focus();
+    }
+
+    function addOptionRow(text = '', isCorrect = false) {
+        const row = document.createElement('div');
+        row.className = 'quiz-option-row';
+
+        const rightChoice = document.createElement('label');
+        rightChoice.className = 'quiz-right-choice';
+
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = correctName;
+        radio.checked = isCorrect;
+
+        const rightText = document.createElement('span');
+        rightText.textContent = 'Right';
+
+        rightChoice.append(radio, rightText);
+
+        // The label and name are set by relabelOptions, which runs below once the row is in the list.
+        const box = createQuizBox({ labelText: '', name: 'an option', maxLength: QUIZ_OPTION_MAX_LENGTH, rows: 2, value: text, showCount: false });
+        const removeButton = createButton('Remove', 'button button-secondary button-danger button-small');
+
+        const entry = { row, radio, box, removeButton };
+        removeButton.addEventListener('click', () => removeOptionRow(entry));
+
+        row.append(rightChoice, box.field, removeButton);
+        optionsList.append(row);
+        optionRows.push(entry);
+        relabelOptions();
+        return entry;
+    }
+
+    addOptionButton.addEventListener('click', () => {
+        addOptionRow().box.textarea.focus();
+    });
+
+    // ----- The accepted answers, for short answer -----
+
+    const answersGroup = document.createElement('fieldset');
+    answersGroup.className = 'quiz-accepted';
+
+    const answersLegend = document.createElement('legend');
+    answersLegend.textContent = 'Accepted answers';
+
+    const answersHint = document.createElement('small');
+    answersHint.textContent = 'One answer in each box. Marking ignores capitals and extra spaces, and numbers count as numbers: '
+        + 'if 0.5 is accepted, .5 and 1/2 are right too. You can use $maths$.';
+
+    const answersList = document.createElement('div');
+    answersList.className = 'quiz-answer-rows';
+
+    const answersError = document.createElement('p');
+    answersError.className = 'form-message';
+
+    const addAnswerButton = createButton('Add another answer', 'button button-secondary button-small');
+
+    answersGroup.append(answersLegend, answersHint, answersList, answersError, addAnswerButton);
+
+    const answerRows = [];
+
+    function relabelAnswers() {
+        answerRows.forEach((entry, index) => {
+            entry.input.setAttribute('aria-label', `Accepted answer ${index + 1}`);
+            entry.removeButton.setAttribute('aria-label', `Remove accepted answer ${index + 1}`);
+            entry.removeButton.disabled = answerRows.length <= 1;
+        });
+
+        addAnswerButton.disabled = answerRows.length >= QUIZ_MAX_ANSWERS;
+    }
+
+    function removeAnswerRow(entry) {
+        const index = answerRows.indexOf(entry);
+        entry.row.remove();
+        answerRows.splice(index, 1);
+        relabelAnswers();
+        answerRows[Math.min(index, answerRows.length - 1)].input.focus();
+    }
+
+    function addAnswerRow(value = '') {
+        const row = document.createElement('div');
+        row.className = 'quiz-answer-row';
+
+        const input = createTextInput('', 'An accepted answer', QUIZ_ANSWER_MAX_LENGTH);
+        input.value = value;
+
+        const removeButton = createButton('Remove', 'button button-secondary button-danger button-small');
+
+        const entry = { row, input, removeButton };
+        removeButton.addEventListener('click', () => removeAnswerRow(entry));
+
+        row.append(input, removeButton);
+        answersList.append(row);
+        answerRows.push(entry);
+        relabelAnswers();
+        return entry;
+    }
+
+    addAnswerButton.addEventListener('click', () => {
+        addAnswerRow().input.focus();
+    });
+
+    // ----- The explanation -----
+
+    const explanationBox = createQuizBox({
+        labelText: 'Explanation (optional, shown after the student answers)',
+        name: 'the explanation',
+        maxLength: QUIZ_EXPLANATION_MAX_LENGTH,
+        rows: 3,
+        value: question?.explanation ?? ''
+    });
+
+    // ----- The buttons -----
+
+    const submitText = isNew ? 'Add question' : 'Save question';
+    const submitButton = createButton(submitText, 'button button-small', 'submit');
+    const cancelButton = createButton('Cancel', 'button button-secondary button-small');
+
+    const actions = document.createElement('div');
+    actions.className = 'admin-video-actions';
+    actions.append(submitButton, cancelButton);
+
+    const message = document.createElement('p');
+    message.className = 'form-message';
+    message.setAttribute('role', 'status');
+
+    body.append(kindGroup, promptBox.field, optionsGroup, answersGroup, explanationBox.field, actions);
+    form.append(heading, body, message);
+
+    // ----- Filling it in -----
+
+    // Both parts start filled, so switching type has something to show: the question's own part, and a blank one.
+    if (question?.kind === 'choice') {
+        question.options.forEach((option) => addOptionRow(option.text, option.is_correct));
+    }
+
+    while (optionRows.length < QUIZ_MIN_OPTIONS) {
+        addOptionRow();
+    }
+
+    const startAnswers = question?.kind === 'short' && question.accepted_answers.length > 0 ? question.accepted_answers : [''];
+    startAnswers.forEach((answer) => addAnswerRow(answer));
+
+    function readKind() {
+        return kindInputs.choice.checked ? 'choice' : 'short';
+    }
+
+    function showKind() {
+        optionsGroup.hidden = readKind() !== 'choice';
+        answersGroup.hidden = readKind() !== 'short';
+    }
+
+    kindGroup.addEventListener('change', showKind);
+    showKind();
+
+    // ----- Changes, problems and reading it -----
+
+    // Everything the form holds, as typed. Comparing it with how it started says whether there is anything to lose.
+    function readState() {
+        return {
+            kind: readKind(),
+            prompt: promptBox.textarea.value,
+            explanation: explanationBox.textarea.value,
+            options: optionRows.map((entry) => ({ text: entry.box.textarea.value, isCorrect: entry.radio.checked })),
+            answers: answerRows.map((entry) => entry.input.value)
+        };
+    }
+
+    const startState = JSON.stringify(readState());
+
+    function isDirty() {
+        return JSON.stringify(readState()) !== startState;
+    }
+
+    function clearProblems() {
+        [promptBox, explanationBox, ...optionRows.map((entry) => entry.box)].forEach((box) => clearItemNotice(box.field, box.error));
+        clearItemNotice(optionsGroup, optionsError);
+        clearItemNotice(answersGroup, answersError);
+        clearItemNotice(message.closest('.admin-video') ?? form, message);
+    }
+
+    // What was said about the last try stops being true as soon as something changes.
+    form.addEventListener('input', clearProblems);
+
+    function makeProblem(owner, target, input, text) {
+        return { problem: { owner, target, input, text } };
+    }
+
+    // The page's own check, so an obvious mistake doesn't cost a request. Returns { body } ready to send,
+    // or { problem } saying what is wrong and where. The server checks everything again.
+    function check() {
+        const kind = readKind();
+        const prompt = promptBox.textarea.value.trim();
+        const explanation = explanationBox.textarea.value.trim();
+
+        if (prompt === '') {
+            return makeProblem(promptBox.field, promptBox.error, promptBox.textarea, 'Write the question first.');
+        }
+
+        if (kind === 'choice') {
+            const texts = optionRows.map((entry) => entry.box.textarea.value.trim());
+            const emptyIndex = texts.indexOf('');
+
+            if (emptyIndex !== -1) {
+                const { box } = optionRows[emptyIndex];
+                return makeProblem(box.field, box.error, box.textarea, `Option ${OPTION_LETTERS[emptyIndex]} is empty. Fill it in or remove it.`);
+            }
+
+            // Two options that differ only in capitals look the same to a student, so the server refuses them too.
+            const seen = new Map();
+
+            for (const [index, text] of texts.entries()) {
+                const key = text.toLowerCase();
+
+                if (seen.has(key)) {
+                    const { box } = optionRows[index];
+                    return makeProblem(box.field, box.error, box.textarea, `Options ${OPTION_LETTERS[seen.get(key)]} and ${OPTION_LETTERS[index]} are the same.`);
+                }
+
+                seen.set(key, index);
+            }
+
+            const correctIndex = optionRows.findIndex((entry) => entry.radio.checked);
+
+            if (correctIndex === -1) {
+                return makeProblem(optionsGroup, optionsError, optionRows[0].radio, 'Choose the right answer: press "Right" beside it.');
+            }
+
+            return {
+                body: {
+                    kind,
+                    prompt,
+                    explanation,
+                    options: texts.map((text, index) => ({ text, is_correct: index === correctIndex }))
+                }
+            };
+        }
+
+        // Empty answer boxes are simply left out, because they can't be marked as anything.
+        const answers = answerRows.map((entry) => entry.input.value.trim()).filter((answer) => answer !== '');
+
+        if (answers.length === 0) {
+            return makeProblem(answersGroup, answersError, answerRows[0].input, 'Add at least one accepted answer.');
+        }
+
+        return { body: { kind, prompt, explanation, accepted_answers: answers } };
+    }
+
+    // Says what is wrong under the part at fault, outlines it, and puts the cursor there.
+    function showProblem(problem) {
+        showItemNotice(problem.owner, problem.target, problem.text, 'error');
+        problem.input.setAttribute('aria-invalid', 'true');
+        scrollToElement(problem.owner);
+        problem.input.focus({ preventScroll: true });
+    }
+
+    // Nothing can be changed while a save is in progress, so the save can't overwrite what is typed during it.
+    function setBusy(isBusy) {
+        body.disabled = isBusy;
+        submitButton.textContent = isBusy ? 'Saving...' : submitText;
+    }
+
+    return {
+        element: form,
+        message,
+        submitButton,
+        cancelButton,
+        isDirty,
+        check,
+        showProblem,
+        clearProblems,
+        setBusy,
+        focusFirst: () => promptBox.textarea.focus()
+    };
+}
+
+// ---------- The import help ----------
+
+// The example from QUIZ_PLAN.md, so a teacher can copy it and change it. Two backslashes in JavaScript are one in the text.
+const QUIZ_IMPORT_EXAMPLE = [
+    'Q: What is $\\frac{1}{2} + \\frac{1}{4}$?',
+    'A) $\\frac{2}{6}$',
+    '*B) $\\frac{3}{4}$',
+    'C) $\\frac{1}{8}$',
+    'Explain: Use 4 as the common denominator.',
+    '',
+    'Q: Solve 2x + 3 = 11. x = ?',
+    'Answer: 4',
+    'Explain: Subtract 3 from both sides, then divide by 2.',
+    '',
+    'Q: Write one half as a decimal.',
+    'Answer: 0.5 | 1/2'
+].join('\n');
+
+// How to write questions for the import, in plain words. The server reads the text, so these rules follow its parser.
+function createImportHelp() {
+    const help = document.createElement('div');
+    help.className = 'quiz-import-help';
+
+    const intro = document.createElement('p');
+    intro.textContent = 'Paste several questions at once, for example from a document. Press Check first: '
+        + 'nothing is added until every question reads without problems.';
+
+    const rules = document.createElement('ul');
+
+    [
+        'Leave a blank line between questions, and start each one with Q:. A question can carry on over several lines.',
+        'Multiple choice: one line per option, starting A) to F). Put * before the right one, as in *B).',
+        'Short answer: one Answer: line. To accept several answers, put | with a space on each side between them, as in Answer: 0.5 | 1/2.',
+        'Explain: is optional. Students see it after they answer.',
+        'Maths, bold and italic work as in the notes: $\\frac{1}{2}$, **bold**, *italic*.'
+    ].forEach((text) => {
+        const item = document.createElement('li');
+        item.textContent = text;
+        rules.append(item);
+    });
+
+    // The one mistake the check can't always catch, so it is said plainly.
+    const warning = document.createElement('p');
+    warning.className = 'quiz-import-warning';
+    warning.textContent = 'Careful: no line of a question or an explanation may start like an option, A) to F). '
+        + 'Such a line is read as a new option. After options A) to C), an explanation line that starts D) '
+        + 'quietly becomes a fourth, wrong option, and the check can\'t tell.';
+
+    const exampleLabel = document.createElement('p');
+    exampleLabel.className = 'quiz-part-label';
+    exampleLabel.textContent = 'Example';
+
+    const example = document.createElement('pre');
+    example.className = 'quiz-import-example';
+    example.textContent = QUIZ_IMPORT_EXAMPLE;
+
+    help.append(intro, rules, warning, exampleLabel, example);
+    return help;
+}
+
+// ---------- The quiz manager ----------
+
+// The lesson's quiz: the question list with Edit, moving and deleting, the form to add or edit a question,
+// and the Import box (Check, then Add).
+// Built like createVideoManager: each change is saved to the server as soon as its button is pressed,
+// messages appear under the item they are about, and unsaved typing is protected.
+// It loads the quiz itself, so the rest of the editor works even if the quiz can't be loaded.
+// onChange is told the new list after every change, so the rest of the editor can follow.
+function createQuizManager(lessonId, onChange) {
+    // The quiz as the server last sent it. The list on the page is always drawn from this.
+    let questions = [];
+    let isBusy = false;
+    let cards = [];
+
+    // The question form that is open, if any: { questionId (null when adding), label, form }. Only one is open at a time.
+    let openForm = null;
+
+    // ----- The pieces that stay on the page -----
+
+    const section = document.createElement('section');
+    section.className = 'admin-videos admin-quiz';
+
+    const heading = document.createElement('h2');
+    heading.textContent = 'Quiz';
+    // Focus can be sent here when a question is deleted, because its own buttons are gone.
+    heading.tabIndex = -1;
+
+    const hint = document.createElement('p');
+    hint.className = 'admin-empty';
+    hint.textContent = 'Optional. The quiz doesn\'t count towards finishing the lesson: a student\'s best score shows as their mastery. '
+        + 'Each change is saved as soon as you press its button.';
+
+    const loadStatus = document.createElement('p');
+    loadStatus.setAttribute('role', 'status');
+
+    const retryButton = createButton('Try again', 'button button-secondary button-small');
+    retryButton.hidden = true;
+
+    // The list and the add button stay hidden until the quiz has loaded.
+    const content = document.createElement('div');
+    content.hidden = true;
+
+    const list = document.createElement('ul');
+    list.className = 'admin-video-list quiz-question-list';
+    list.setAttribute('role', 'list');
+
+    const emptyNote = createEmptyNote('No questions yet. Add one below, or import several at once.');
+
+    const listMessage = document.createElement('p');
+    listMessage.className = 'form-message';
+    listMessage.setAttribute('role', 'status');
+
+    const addArea = document.createElement('div');
+    addArea.className = 'quiz-add-area';
+
+    const addButton = createButton('Add a question', 'button button-small');
+    const fullNote = createEmptyNote(`This quiz is full: a quiz holds up to ${QUIZ_MAX_QUESTIONS} questions.`);
+
+    addArea.append(addButton, fullNote);
+
+    // The Import box: closed until it's wanted, because most edits are one question at a time.
+    // It is a card (admin-video) of its own, so its messages and its red outline belong to it.
+    const importBox = document.createElement('details');
+    importBox.className = 'admin-video quiz-import';
+
+    const importSummary = document.createElement('summary');
+    importSummary.textContent = 'Import questions';
+
+    const importInput = document.createElement('textarea');
+    importInput.id = nextQuizFieldId('import');
+    importInput.rows = 10;
+    importInput.maxLength = QUIZ_IMPORT_MAX_LENGTH;
+    importInput.spellcheck = false;
+
+    const importLabel = document.createElement('label');
+    importLabel.htmlFor = importInput.id;
+    importLabel.textContent = 'Questions to import';
+
+    const importCount = document.createElement('small');
+
+    const checkButton = createButton('Check', 'button button-small');
+
+    const importMessage = document.createElement('p');
+    importMessage.className = 'form-message';
+    importMessage.setAttribute('role', 'status');
+
+    // What the last check found, drawn by renderCheckView.
+    const checkView = document.createElement('div');
+    checkView.className = 'quiz-check';
+    checkView.hidden = true;
+
+    importBox.append(importSummary, createImportHelp(), importLabel, importInput, importCount, checkButton, importMessage, checkView);
+
+    content.append(list, emptyNote, listMessage, addArea, importBox);
+    section.append(heading, hint, loadStatus, retryButton, content);
+
+    // ----- Messages: under the item they are about, and floating over the page -----
+
+    // The item a message belongs to: a question card, the add form, or the list's own message line.
+    function ownerOf(target) {
+        return target.closest('.admin-video') ?? target;
+    }
+
+    function showIn(target, text, kind = 'info') {
+        showItemNotice(ownerOf(target), target, text, kind);
+    }
+
+    function succeed(target, text) {
+        showIn(target, text, 'success');
+        showToast(text);
+    }
+
+    function fail(owner, target, label, text) {
+        showIn(target, text, 'error');
+        scrollToElement(owner);
+        showToast(`${label}: ${text}`, 'error');
+    }
+
+    // Runs one change, and only one at a time. Returns what the server sent back, or false if nothing was saved.
+    // busyText is what shows while it waits. onRefused(status, data), if given, is told about a refusal first,
+    // for answers that carry more than a sentence (the import's list of problems).
+    async function run({ label, owner, target, buttonName, work, busyText = 'Saving...', onRefused }) {
+        if (isBusy) {
+            return false;
+        }
+
+        isBusy = true;
+        showIn(listMessage, '');
+        showIn(target, busyText, 'busy');
+
+        try {
+            const { ok, status, data } = await work();
+
+            if (status === 401) {
+                describeExpiredSession(target, buttonName);
+                owner.classList.add('has-error');
+                scrollToElement(owner);
+                return false;
+            }
+
+            if (!ok) {
+                onRefused?.(status, data);
+                fail(owner, target, label, describeAdminFailure(status, data));
+                return false;
+            }
+
+            return data;
+        }
+        catch (err) {
+            console.error(err);
+            fail(owner, target, label, 'Sorry, we could not reach the server. Please try again.');
+            return false;
+        }
+        finally {
+            isBusy = false;
+        }
+    }
+
+    // ----- Unsaved typing -----
+
+    // Redrawing the list throws away an edit form that is open in it, so moving and deleting wait until it is saved.
+    // The add form sits under the list and isn't redrawn, so it only matters when another form is about to open
+    // (includeAddForm), because only one form is open at a time.
+    function refuseWhileEditing({ includeAddForm = false } = {}) {
+        if (!openForm || !openForm.form.isDirty() || (openForm.questionId === null && !includeAddForm)) {
+            return false;
+        }
+
+        showIn(openForm.form.message, 'This question has unsaved changes. Save it, or press Cancel, first.', 'error');
+        scrollToElement(openForm.form.element);
+        showToast(`${openForm.label} has unsaved changes. Save it first.`, 'error');
+        return true;
+    }
+
+    // Pasted questions that haven't been added yet count as unsaved work too.
+    function hasChanges() {
+        return (openForm !== null && openForm.form.isDirty()) || importInput.value.trim() !== '';
+    }
+
+    // ----- Showing what changed -----
+
+    function findCardElement(questionId) {
+        return list.querySelector(`[data-question-id="${questionId}"]`);
+    }
+
+    function flashCard(questionId) {
+        const item = findCardElement(questionId);
+
+        if (!item) {
+            return;
+        }
+
+        item.classList.add('is-flash');
+        item.scrollIntoView({ block: 'nearest' });
+        setTimeout(() => item.classList.remove('is-flash'), 1500);
+    }
+
+    // The cards slide from where they were to where they are now, and the moved question flashes.
+    // "before" holds each card's place on the screen from before the list was redrawn.
+    function showMove(before, movedId) {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        [...list.children].forEach((item) => {
+            const distance = before.get(item.dataset.questionId) - item.getBoundingClientRect().top;
+
+            if (!reduced && distance !== 0) {
+                item.animate(
+                    [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
+                    { duration: 300, easing: 'ease' }
+                );
+            }
+        });
+
+        flashCard(movedId);
+    }
+
+    // After the list is redrawn, focus goes back to the button that was used, or to the nearest one that still works.
+    function focusCard(questionId, preferred = 'edit') {
+        const item = findCardElement(questionId);
+
+        if (!item) {
+            return;
+        }
+
+        const orders = { up: ['up', 'down', 'edit'], down: ['down', 'up', 'edit'], edit: ['edit'] };
+
+        for (const action of orders[preferred]) {
+            const button = item.querySelector(`[data-action="${action}"]`);
+
+            if (button && !button.disabled) {
+                button.focus({ preventScroll: true });
+                return;
+            }
+        }
+    }
+
+    // ----- Changing the list -----
+
+    async function moveQuestion(question, card, direction) {
+        clearItemNotice(card.element, card.message);
+
+        if (refuseWhileEditing()) {
+            return;
+        }
+
+        const before = new Map([...list.children].map((item) => [item.dataset.questionId, item.getBoundingClientRect().top]));
+
+        const result = await run({
+            label: card.label,
+            owner: card.element,
+            target: card.message,
+            buttonName: direction === 'up' ? 'Move up' : 'Move down',
+            work: () => sendAdminJson(`${API_URL}/admin/questions/${question.id}/move`, 'POST', { direction })
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        questions = result;
+        renderQuestions();
+        showMove(before, question.id);
+        focusCard(question.id, direction);
+
+        const newCard = cards.find((item) => item.questionId === question.id);
+        const position = questions.findIndex((item) => item.id === question.id) + 1;
+
+        succeed(newCard.message, `Moved to position ${position} of ${questions.length}.`);
+        onChange(questions);
+    }
+
+    async function deleteQuestion(question, card) {
+        clearItemNotice(card.element, card.message);
+
+        if (refuseWhileEditing()) {
+            return;
+        }
+
+        // Asks first, like removing a video. Past scores are kept by the server, so the warning can say so.
+        if (!window.confirm(`Delete ${card.label.toLowerCase()}? It will be removed from the quiz. Students' past scores stay as they are.`)) {
+            return;
+        }
+
+        const result = await run({
+            label: card.label,
+            owner: card.element,
+            target: card.message,
+            buttonName: 'Delete',
+            work: () => sendAdminJson(`${API_URL}/admin/questions/${question.id}`, 'DELETE')
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        questions = result;
+        renderQuestions();
+
+        // The deleted card's buttons are gone, so focus goes to the heading.
+        heading.focus({ preventScroll: true });
+        succeed(listMessage, `${card.label} deleted.`);
+        onChange(questions);
+    }
+
+    // ----- The question form -----
+
+    // A full quiz can't take more questions, so the add button and an empty import box are put away.
+    // An import box with text in it stays, so pasted work isn't hidden from the person who pasted it.
+    function renderAddArea() {
+        const isFull = questions.length >= QUIZ_MAX_QUESTIONS;
+        const isAdding = openForm !== null && openForm.questionId === null;
+
+        addButton.hidden = isFull || isAdding;
+        fullNote.hidden = !isFull;
+        importBox.hidden = isFull && importInput.value === '';
+    }
+
+    // Closes the open form without saving. An edit form sits in its card, so the list is redrawn to bring the card back.
+    function closeForm() {
+        const entry = openForm;
+        openForm = null;
+
+        if (entry.questionId === null) {
+            entry.form.element.remove();
+            renderAddArea();
+        }
+        else {
+            renderQuestions();
+        }
+    }
+
+    function cancelForm(entry) {
+        if (isBusy) {
+            return;
+        }
+
+        if (entry.form.isDirty() && !window.confirm('Discard your changes to this question?')) {
+            return;
+        }
+
+        closeForm();
+
+        if (entry.questionId === null) {
+            (addButton.hidden ? heading : addButton).focus({ preventScroll: true });
+        }
+        else {
+            focusCard(entry.questionId);
+        }
+    }
+
+    async function saveForm(entry) {
+        if (isBusy) {
+            return;
+        }
+
+        const { form } = entry;
+        form.clearProblems();
+
+        const checked = form.check();
+
+        if (checked.problem) {
+            form.showProblem(checked.problem);
+            showToast(`${entry.label}: ${checked.problem.text}`, 'error');
+            return;
+        }
+
+        const isNew = entry.questionId === null;
+        form.setBusy(true);
+
+        // The whole question is sent every time, for adding (POST) and for editing (PUT).
+        const result = await run({
+            label: entry.label,
+            owner: ownerOf(form.message),
+            target: form.message,
+            buttonName: isNew ? 'Add question' : 'Save question',
+            work: () => (isNew
+                ? sendAdminJson(`${API_URL}/admin/lessons/${lessonId}/questions`, 'POST', checked.body)
+                : sendAdminJson(`${API_URL}/admin/questions/${entry.questionId}`, 'PUT', checked.body))
+        });
+
+        form.setBusy(false);
+
+        if (result === false) {
+            // A disabled button loses keyboard focus, so it is given back. Everything typed is still in the form.
+            form.submitButton.focus({ preventScroll: true });
+            return;
+        }
+
+        // The server's answer is the truth: the question as stored, trimmed, with its new option ids.
+        if (isNew) {
+            questions.push(result);
+            form.element.remove();
+        }
+        else {
+            questions = questions.map((item) => (item.id === result.id ? result : item));
+        }
+
+        openForm = null;
+        renderQuestions();
+        flashCard(result.id);
+        focusCard(result.id);
+
+        const card = cards.find((item) => item.questionId === result.id);
+        succeed(card.message, `${card.label} ${isNew ? 'added' : 'saved'}.`);
+        onChange(questions);
+    }
+
+    // Opens the form for a question (Edit), or for a new one (question is null) under the list.
+    function openQuestionForm(question) {
+        if (isBusy) {
+            return;
+        }
+
+        const questionId = question?.id ?? null;
+
+        if (openForm) {
+            // This form is already open, so the press just goes back to it.
+            if (openForm.questionId === questionId) {
+                openForm.form.focusFirst();
+                return;
+            }
+
+            if (refuseWhileEditing({ includeAddForm: true })) {
+                return;
+            }
+
+            closeForm();
+        }
+
+        const isNew = question === null;
+        const label = isNew ? 'New question' : `Question ${questions.findIndex((item) => item.id === questionId) + 1}`;
+        const form = createQuestionForm(question, isNew ? 'New question' : `Edit ${label.toLowerCase()}`);
+        const entry = { questionId, label, form };
+
+        form.element.addEventListener('submit', (event) => {
+            event.preventDefault();
+            saveForm(entry);
+        });
+
+        form.cancelButton.addEventListener('click', () => cancelForm(entry));
+
+        openForm = entry;
+
+        if (isNew) {
+            // The add form is a card of its own, so its messages and outline belong to it.
+            form.element.classList.add('admin-video');
+            addArea.append(form.element);
+            renderAddArea();
+        }
+        else {
+            // The edit form takes the card's place, keeping the card itself, so it stays in the list's order.
+            findCardElement(questionId).replaceChildren(form.element);
+        }
+
+        form.focusFirst();
+    }
+
+    // ----- Drawing the list -----
+
+    function createCard(question, index) {
+        const label = `Question ${index + 1}`;
+
+        const item = document.createElement('li');
+        item.className = 'admin-video quiz-card';
+        item.dataset.questionId = question.id;
+
+        const actions = document.createElement('div');
+        actions.className = 'admin-video-actions';
+
+        const editButton = createButton('Edit', 'button button-secondary button-small');
+        const upButton = createButton('Move up', 'button button-secondary button-small');
+        const downButton = createButton('Move down', 'button button-secondary button-small');
+        const deleteButton = createButton('Delete', 'button button-secondary button-danger button-small');
+
+        // The spoken names say which question, because every card has the same four buttons.
+        editButton.setAttribute('aria-label', `Edit ${label.toLowerCase()}`);
+        upButton.setAttribute('aria-label', `Move ${label.toLowerCase()} up`);
+        downButton.setAttribute('aria-label', `Move ${label.toLowerCase()} down`);
+        deleteButton.setAttribute('aria-label', `Delete ${label.toLowerCase()}`);
+
+        editButton.dataset.action = 'edit';
+        upButton.dataset.action = 'up';
+        downButton.dataset.action = 'down';
+        deleteButton.dataset.action = 'delete';
+
+        // The ends of the list have nowhere further to go.
+        upButton.disabled = index === 0;
+        downButton.disabled = index === questions.length - 1;
+
+        // This card's own message, under it, so an error is shown next to the question that caused it.
+        const message = document.createElement('p');
+        message.className = 'form-message';
+        message.setAttribute('role', 'status');
+
+        actions.append(editButton, upButton, downButton, deleteButton);
+        item.append(createQuestionView(question, label), actions, message);
+
+        const card = { questionId: question.id, label, element: item, message };
+        cards.push(card);
+
+        editButton.addEventListener('click', () => openQuestionForm(question));
+        upButton.addEventListener('click', () => moveQuestion(question, card, 'up'));
+        downButton.addEventListener('click', () => moveQuestion(question, card, 'down'));
+        deleteButton.addEventListener('click', () => deleteQuestion(question, card));
+
+        return item;
+    }
+
+    // Draws the list from `questions`. An edit form open in it goes with the redraw: every caller has either
+    // saved it, closed it, or checked it has nothing unsaved. The add form under the list stays as it is.
+    function renderQuestions() {
+        if (openForm && openForm.questionId !== null) {
+            openForm = null;
+        }
+
+        cards = [];
+        list.replaceChildren(...questions.map((question, index) => createCard(question, index)));
+        emptyNote.hidden = questions.length > 0;
+        renderAddArea();
+    }
+
+    // ----- Importing -----
+
+    // What the last check said, and the exact text it checked. Only that text can be added, so what the teacher
+    // saw in the check is always what goes into the quiz. Both are null when nothing has been checked.
+    let checkedText = null;
+    let checkResult = null;
+
+    // Whether the check view on the page says "the text has changed", so typing only redraws it when that changes.
+    let isCheckShownStale = false;
+
+    function refreshImportCount() {
+        importCount.textContent = `${importInput.value.length} / ${QUIZ_IMPORT_MAX_LENGTH}`;
+    }
+
+    // The label on each question the check read. With no problems, it's the number it will have once added.
+    // With problems the numbers wouldn't match the pasted text, so they're counted on their own.
+    function describeCheckedQuestion(index, count, hasProblems) {
+        return hasProblems
+            ? `Read without problems (${index + 1} of ${count})`
+            : `Question ${questions.length + index + 1}`;
+    }
+
+    // Draws what the last check found: the problems first, then the questions it read, then the Add button.
+    function renderCheckView() {
+        if (!checkResult) {
+            checkView.hidden = true;
+            checkView.replaceChildren();
+            return;
+        }
+
+        const parts = [];
+        const isStale = importInput.value !== checkedText;
+        const read = checkResult.questions;
+        isCheckShownStale = isStale;
+        const hasProblems = checkResult.problems.length > 0;
+
+        // Changing the text after a check means the check is about other text, so it can't be added from here.
+        if (isStale) {
+            const stale = document.createElement('p');
+            stale.className = 'quiz-stale';
+            stale.textContent = 'The text has changed since the check. Press Check again.';
+            parts.push(stale);
+        }
+
+        if (hasProblems) {
+            const problemsLabel = document.createElement('p');
+            problemsLabel.className = 'quiz-part-label';
+            problemsLabel.textContent = `Problems to fix (${checkResult.problems.length}). Nothing has been added.`;
+
+            const problemList = document.createElement('ul');
+            problemList.className = 'quiz-problem-list';
+
+            checkResult.problems.forEach((problem) => {
+                const item = document.createElement('li');
+                item.textContent = problem.message;
+                problemList.append(item);
+            });
+
+            parts.push(problemsLabel, problemList);
+        }
+
+        if (read.length > 0) {
+            const readLabel = document.createElement('p');
+            readLabel.className = 'quiz-part-label';
+            readLabel.textContent = hasProblems
+                ? `${countText(read.length, 'question')} read without problems`
+                : `${countText(read.length, 'question')} ready to add. Check each one looks right.`;
+
+            const readList = document.createElement('ul');
+            readList.className = 'admin-video-list quiz-question-list';
+            readList.setAttribute('role', 'list');
+
+            read.forEach((question, index) => {
+                const item = document.createElement('li');
+                item.className = 'admin-video quiz-card';
+                item.append(createQuestionView(question, describeCheckedQuestion(index, read.length, hasProblems)));
+                readList.append(item);
+            });
+
+            parts.push(readLabel, readList);
+        }
+
+        // The page's own count is used for "the quiz will have", because questions may have been added since the check.
+        if (checkResult.ok && !isStale && read.length > 0) {
+            const addAllButton = createButton(
+                `Add ${countText(read.length, 'question')} (the quiz will have ${questions.length + read.length})`,
+                'button button-small'
+            );
+
+            addAllButton.addEventListener('click', importQuestions);
+            parts.push(addAllButton);
+        }
+
+        checkView.replaceChildren(...parts);
+        checkView.hidden = false;
+    }
+
+    // The check reads the text on the server and saves nothing, so it can be pressed as often as needed.
+    async function checkImport() {
+        clearItemNotice(importBox, importMessage);
+
+        const text = importInput.value;
+
+        if (text.trim() === '') {
+            importInput.setAttribute('aria-invalid', 'true');
+            importInput.focus({ preventScroll: true });
+            fail(importBox, importMessage, 'Import', 'Paste some questions to check first.');
+            return;
+        }
+
+        const result = await run({
+            label: 'Import',
+            owner: importBox,
+            target: importMessage,
+            buttonName: 'Check',
+            busyText: 'Checking...',
+            work: () => sendAdminJson(`${API_URL}/admin/lessons/${lessonId}/questions/import?check=true`, 'POST', { text })
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        checkedText = text;
+        checkResult = result;
+        renderCheckView();
+
+        // Problems are listed in the check view, so the line under the button only sums them up.
+        showIn(importMessage, result.ok
+            ? `Checked: ${countText(result.questions.length, 'question')} ready to add.`
+            : `Checked: ${countText(result.problems.length, 'problem')} to fix.`, result.ok ? 'success' : 'info');
+    }
+
+    // Adds the checked text. The server reads it again and adds all of it or nothing, in one transaction.
+    async function importQuestions() {
+        // The list is redrawn after an import, which would throw away an edit form's typing.
+        if (checkedText === null || refuseWhileEditing()) {
+            return;
+        }
+
+        const text = checkedText;
+
+        const result = await run({
+            label: 'Import',
+            owner: importBox,
+            target: importMessage,
+            buttonName: 'Add questions',
+            busyText: 'Adding...',
+            work: () => sendAdminJson(`${API_URL}/admin/lessons/${lessonId}/questions/import`, 'POST', { text }),
+            // Problems found at this point (the text is read again) are shown in the check view, like a check's.
+            onRefused: (_status, data) => {
+                if (data.code === 'QUIZ_IMPORT_PROBLEMS') {
+                    checkResult = { ok: false, problems: data.problems ?? [], questions: [] };
+                    renderCheckView();
+                }
+            }
+        });
+
+        if (result === false) {
+            return;
+        }
+
+        questions = result.questions;
+        importInput.value = '';
+        refreshImportCount();
+        checkedText = null;
+        checkResult = null;
+        renderCheckView();
+        renderQuestions();
+
+        // The new questions are at the end of the list, so each one flashes there.
+        questions.slice(-result.added).forEach((question) => flashCard(question.id));
+
+        // The Add button has gone with the check view, so focus goes to the box, ready for the next paste.
+        importInput.focus({ preventScroll: true });
+        succeed(importMessage, `${countText(result.added, 'question')} added.`);
+        onChange(questions);
+    }
+
+    importInput.addEventListener('input', () => {
+        importInput.removeAttribute('aria-invalid');
+        clearItemNotice(importBox, importMessage);
+        refreshImportCount();
+
+        // Typing can make the check out of date (or, by undoing, current again). Only then does the view change,
+        // so only then is it redrawn: a long check, full of maths, isn't redrawn on every key press.
+        if (checkResult && (importInput.value !== checkedText) !== isCheckShownStale) {
+            renderCheckView();
+        }
+    });
+
+    checkButton.addEventListener('click', checkImport);
+    refreshImportCount();
+
+    // ----- Loading -----
+
+    async function load() {
+        loadStatus.hidden = false;
+        loadStatus.textContent = 'Loading quiz...';
+        retryButton.hidden = true;
+
+        try {
+            const data = await fetchAdminJson(`${API_URL}/admin/lessons/${lessonId}/quiz`);
+
+            // Another lesson's editor has replaced this one while the quiz was loading, so this answer isn't wanted.
+            if (!section.isConnected) {
+                return;
+            }
+
+            questions = data;
+            loadStatus.hidden = true;
+            content.hidden = false;
+            renderQuestions();
+        }
+        catch (err) {
+            if (!section.isConnected) {
+                return;
+            }
+
+            console.error(err);
+            retryButton.hidden = false;
+
+            if (err.status === 401) {
+                describeExpiredSession(loadStatus, 'Try again');
+            }
+            else if (err.status === 403) {
+                loadStatus.textContent = 'You no longer have access to this.';
+            }
+            else if (err.status === 404) {
+                loadStatus.textContent = 'This lesson no longer exists. Reload the page to see the current list.';
+            }
+            else {
+                loadStatus.textContent = 'Sorry, we could not load the quiz. Please try again.';
+            }
+        }
+    }
+
+    retryButton.addEventListener('click', load);
+    addButton.addEventListener('click', () => openQuestionForm(null));
+
+    load();
+
+    return { element: section, hasChanges };
+}
+
 // ---------- The lesson editor ----------
 
 // What a lesson needs before students can see it. This mirrors the server's rules, and the server's answer is the one that counts.
@@ -2102,11 +3498,15 @@ function showLessonEditor(lesson) {
     const videosValue = document.createElement('dd');
     videosValue.textContent = String(videoCount);
 
+    // The lesson route sends the count, so it shows before the quiz itself has loaded.
+    const questionsValue = document.createElement('dd');
+    questionsValue.textContent = String(lesson.question_count ?? 0);
+
     // The topic isn't listed here any more: the breadcrumb at the top shows it, with its section.
     const facts = document.createElement('dl');
     facts.className = 'admin-facts';
 
-    [['Videos', videosValue], ['Last edited', lastEditedValue]].forEach(([name, valueElement]) => {
+    [['Videos', videosValue], ['Quiz questions', questionsValue], ['Last edited', lastEditedValue]].forEach(([name, valueElement]) => {
         const term = document.createElement('dt');
         term.textContent = name;
         facts.append(term, valueElement);
@@ -2121,7 +3521,8 @@ function showLessonEditor(lesson) {
     deleteHeading.textContent = 'Delete lesson';
 
     const deleteText = document.createElement('p');
-    deleteText.textContent = 'Removes this lesson, its videos and every student\'s completed mark for it. A live lesson must be unpublished first.';
+    deleteText.textContent = 'Removes this lesson, its videos, its quiz, and every student\'s completed mark and quiz attempts for it. '
+        + 'A live lesson must be unpublished first.';
 
     const deleteButton = createButton('Delete lesson', 'button button-secondary button-danger');
 
@@ -2495,10 +3896,26 @@ function showLessonEditor(lesson) {
         refreshLastEdited();
     });
 
-    editorHasChanges = () => hasChanges() || videoManager.hasChanges();
+    // Brings the count and the tree's line in line with the quiz. Adding, editing and deleting a question
+    // stamp a new "last edited" time on the lesson, so that is fetched again too.
+    // The quiz isn't part of the publishing checklist, because a quiz is optional.
+    const quizManager = createQuizManager(lesson.id, (updatedQuestions) => {
+        questionsValue.textContent = String(updatedQuestions.length);
+
+        const found = findLesson(currentTree, lesson.id);
+
+        if (found) {
+            found.lesson.question_count = updatedQuestions.length;
+            renderTree();
+        }
+
+        refreshLastEdited();
+    });
+
+    editorHasChanges = () => hasChanges() || videoManager.hasChanges() || quizManager.hasChanges();
     refreshEditorPlace = renderPlace;
 
-    mainArea.replaceChildren(place, titleRow, notice, form, videoManager.element, statusSection, facts, deleteSection);
+    mainArea.replaceChildren(place, titleRow, notice, form, videoManager.element, quizManager.element, statusSection, facts, deleteSection);
     renderPlace();
     refreshState();
 }

@@ -2169,6 +2169,322 @@ textarea[aria-invalid="true"] {
     animation: row-flash 1.4s ease;
 }
 
+/* ----- The quiz in the lesson editor ----- */
+
+/* The quiz part uses the video list's look (admin-videos and admin-video). These rules add what a quiz needs.
+   Quiz text is drawn by formatNotes, which brings the notes' paragraph spacing, so the last block in each piece has none. */
+.quiz-question-view .notes-formatted > :last-child,
+.notes-preview.is-compact .notes-formatted > :last-child {
+    margin-bottom: 0;
+}
+
+.quiz-prompt {
+    margin-bottom: var(--space-sm);
+    font-weight: 500;
+}
+
+.quiz-part-label {
+    margin: var(--space-sm) 0 var(--space-xs);
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+/* Inside a card, the empty notes ("No explanation.") line up with the text, not with the tree's indent. */
+.quiz-question-view .admin-empty {
+    margin: 0;
+    padding: 0;
+}
+
+.quiz-card .admin-video-actions {
+    margin-top: var(--space-sm);
+}
+
+/* The options of a card: letter, text and the right-answer mark on one line, wrapping when there isn't room.
+   The right one is outlined and tinted, and also says "✓ Right answer" in words, so colour isn't the only sign. */
+.quiz-option-list {
+    margin: 0 0 var(--space-sm);
+    padding: 0;
+    list-style: none;
+}
+
+.quiz-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-xs) var(--space-sm);
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+}
+
+.quiz-option + .quiz-option {
+    margin-top: var(--space-xs);
+}
+
+.quiz-option.is-correct {
+    border-color: var(--color-success);
+    background: var(--tone-green-bg);
+}
+
+.quiz-option-letter {
+    flex: none;
+    font-weight: 600;
+}
+
+.quiz-option-text {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.quiz-option-text p,
+.quiz-answer-text p {
+    margin: 0;
+}
+
+.quiz-right-mark {
+    flex: none;
+    color: var(--tone-green-fg);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+/* Each accepted answer is a pill with a border, so where one answer ends and the next begins is plain to see. */
+.quiz-answer-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin: 0 0 var(--space-sm);
+    padding: 0;
+    list-style: none;
+}
+
+.quiz-answer-chip {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.125rem var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-bg);
+}
+
+.quiz-answer-chip .lesson-notes-text {
+    line-height: 1.5;
+}
+
+/* Warnings that need reading but aren't errors: an answer with | in it, the import's one blind spot, a check that's out of date. */
+.quiz-answer-warning,
+.quiz-import-warning,
+.quiz-stale {
+    margin: 0 0 var(--space-sm);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius);
+    background: var(--tone-amber-bg);
+    color: var(--tone-amber-fg);
+    font-size: 0.875rem;
+}
+
+/* ----- The question form ----- */
+
+/* The fieldset that holds the whole form is only there so a save can disable it all, so it has no look of its own. */
+.quiz-form-body {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+/* The type, the options and the accepted answers are boxed groups, each with its name on the border. */
+.quiz-form fieldset:not(.quiz-form-body) {
+    min-width: 0;
+    margin: 0 0 var(--space-md);
+    padding: var(--space-sm) var(--space-md) var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.quiz-form legend {
+    padding: 0 var(--space-xs);
+    font-weight: 600;
+}
+
+.quiz-form fieldset > small {
+    display: block;
+    margin-bottom: var(--space-sm);
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+}
+
+.quiz-kind {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs) var(--space-lg);
+}
+
+.quiz-kind .admin-checkbox {
+    margin-bottom: 0;
+}
+
+/* Radio buttons are sized like the checkboxes, not stretched like text boxes. */
+.quiz-form input[type="radio"] {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0;
+    padding: 0;
+}
+
+.quiz-option-rows,
+.quiz-answer-rows {
+    display: grid;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-sm);
+}
+
+/* An option row: "Right", the box, and Remove. 1.75rem is the height of the box's label (1.5 line height and its
+   small margin), so "Right" and Remove line up with the box rather than with its label. */
+.quiz-option-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-sm);
+    align-items: start;
+}
+
+.quiz-option-row .form-field {
+    margin-bottom: 0;
+}
+
+.quiz-right-choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    margin: 1.75rem 0 0;
+    font-weight: 500;
+}
+
+.quiz-option-row > .button {
+    margin-top: 1.75rem;
+}
+
+.quiz-answer-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.quiz-answer-row input {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+/* A compact box (notes-editor.js): its toolbar shows only while it's the box being worked in (is-active),
+   and the toolbar and preview are smaller than the notes editor's. */
+.notes-compact:not(.is-active) .notes-toolbar {
+    display: none;
+}
+
+.notes-compact .notes-toolbar {
+    margin: var(--space-xs) 0 0;
+}
+
+.notes-compact .notes-tool {
+    min-width: 2rem;
+    padding: 0.125rem var(--space-sm);
+    font-size: 0.8125rem;
+}
+
+.notes-preview.is-compact {
+    max-height: none;
+    margin-top: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+}
+
+.notes-preview.is-compact .notes-preview-label {
+    margin-bottom: var(--space-xs);
+    font-size: 0.75rem;
+}
+
+.quiz-add-area {
+    margin-top: var(--space-sm);
+}
+
+/* ----- The Import box ----- */
+
+.quiz-import {
+    margin-top: var(--space-md);
+}
+
+.quiz-import summary {
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.quiz-import[open] summary {
+    margin-bottom: var(--space-sm);
+}
+
+.quiz-import-help ul {
+    margin: 0 0 var(--space-sm);
+    padding-left: var(--space-lg);
+}
+
+.quiz-import-help li + li {
+    margin-top: var(--space-xs);
+}
+
+/* The example keeps its lines as written, and scrolls sideways on a narrow screen instead of widening the page. */
+.quiz-import-example {
+    margin: 0 0 var(--space-md);
+    padding: var(--space-sm) var(--space-md);
+    overflow-x: auto;
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    font-size: 0.875rem;
+}
+
+/* The pasted text reads like code, so markers like Q: and *B) are easy to see. */
+.quiz-import textarea {
+    font-family: monospace;
+    resize: vertical;
+}
+
+.quiz-import > small {
+    display: block;
+    margin: var(--space-xs) 0 var(--space-sm);
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+}
+
+.quiz-check {
+    margin-top: var(--space-sm);
+}
+
+.quiz-problem-list {
+    margin: 0 0 var(--space-sm);
+    padding-left: var(--space-lg);
+    color: var(--color-danger);
+}
+
+/* The checked questions sit inside the Import card, so they take the page colour to stand apart from it. */
+.quiz-check .quiz-card {
+    background: var(--color-bg);
+}
+
+/* On a phone, an option's "Right" and its box share the line, and Remove goes under the box. */
+@media (max-width: 48rem) {
+    .quiz-option-row {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .quiz-option-row > .button {
+        grid-column: 2;
+        justify-self: start;
+        margin-top: 0;
+    }
+}
+
 /* ----- Messages that float over the page ----- */
 
 .toast-region {

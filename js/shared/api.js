@@ -16,7 +16,9 @@ function fetchAdminJson(url) {
     return fetchJson(url, { headers: buildRequestHeaders() });
 }
 
-// Sends a change to an admin route (POST, PATCH or DELETE), with an optional JSON body.
+// Sends a change to an admin route (POST, PUT, PATCH or DELETE), with an optional JSON body.
+// The method is passed to fetch as it is, so any of these work. PUT replaces a whole thing (a quiz question),
+// PATCH changes only the fields sent.
 // Unlike fetchJson, a refusal is returned rather than thrown. A 401 or a 409 is an answer the page has to explain,
 // such as which field is at fault or which message to show, so the caller needs the status and the body.
 // Only a network failure throws, because then there is no answer at all.

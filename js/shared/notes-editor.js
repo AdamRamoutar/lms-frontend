@@ -8,6 +8,9 @@ const PREVIEW_DELAY_MS = 150;
 const PREVIEW_HIDDEN_KEY = 'carivo.notesPreviewHidden';
 // How long the note about a smart paste stays before it clears itself.
 const PASTE_NOTE_MS = 10000;
+// A compact box (a quiz question, option or explanation) only shows its preview when the text holds a mark,
+// because plain words look the same in the preview as in the box, and six options would otherwise take a lot of room.
+const COMPACT_PREVIEW_MARKS = /[$*\\]/;
 
 // Characters a teacher often needs but can't find on a keyboard. They're inserted as plain text, not maths,
 // so they work anywhere in the notes.
@@ -630,12 +633,14 @@ function convertPastedHtml(html) {
 // ---------- The toolbar ----------
 
 // Each button's name, its look, and what it does. Adding a button later is one more entry.
+// isBlock marks the buttons that shape whole lines (headings and lists). A compact box leaves them out,
+// because a heading or a list inside a quiz option makes no sense.
 const NOTES_ACTIONS = [
     { label: 'Bold', text: 'B', shortcut: 'b', run: (area) => wrapSelection(area, '**', 'bold text') },
     { label: 'Italic', text: 'I', shortcut: 'i', run: (area) => wrapSelection(area, '*', 'italic text') },
-    { label: 'Heading', text: 'H', run: (area) => toggleLinePrefix(area, /^#{1,2}\s+/, () => '# ') },
-    { label: 'Bullet list', text: '• List', run: (area) => toggleLinePrefix(area, /^-\s+/, () => '- ') },
-    { label: 'Numbered list', text: '1. List', run: (area) => toggleLinePrefix(area, /^\d{1,4}[.)]\s+/, (index) => `${index + 1}. `) },
+    { label: 'Heading', text: 'H', isBlock: true, run: (area) => toggleLinePrefix(area, /^#{1,2}\s+/, () => '# ') },
+    { label: 'Bullet list', text: '• List', isBlock: true, run: (area) => toggleLinePrefix(area, /^-\s+/, () => '- ') },
+    { label: 'Numbered list', text: '1. List', isBlock: true, run: (area) => toggleLinePrefix(area, /^\d{1,4}[.)]\s+/, (index) => `${index + 1}. `) },
     { label: 'Fraction', text: 'a/b', isMaths: true, run: (area) => startNewMaths(area, 'fraction') },
     { label: 'Power', text: 'xⁿ', isMaths: true, run: (area) => startNewMaths(area, 'power') },
     { label: 'Root', text: '√x', isMaths: true, run: (area) => startNewMaths(area, 'root') },
@@ -708,6 +713,91 @@ function createSymbolsMenu(textarea) {
     return wrapper;
 }
 
+// ---------- Which compact box is being worked in ----------
+
+// A compact box shows its toolbar only while the teacher is working in it, so a question with six options stays tidy.
+// "Working in it" can't be read from focus alone: the maths builder is a dialog outside the box, and Safari doesn't
+// move focus to a button that is clicked, so the toolbar would hide before the click landed.
+// Instead, the box last pressed or tabbed into is the active one, and only its toolbar shows (styles.css reads is-active).
+//
+// A press changes the active box only when it ends, and only after its click has been handled. Hiding a toolbar
+// moves everything under it up. If that happened on pointerdown, the button being pressed (Save question, say) would
+// slide away before pointerup, the press would end over something else, and the browser would send no click at all.
+let activeCompactArea = null;
+let isTrackingCompactAreas = false;
+
+// While a press is in progress: true, and the box it started in (null outside every box).
+let isPressing = false;
+let pressedCompactArea = null;
+
+function setActiveCompactArea(area) {
+    if (area === activeCompactArea) {
+        return;
+    }
+
+    activeCompactArea?.classList.remove('is-active');
+    activeCompactArea = area;
+    area?.classList.add('is-active');
+}
+
+// Which compact box an event happened in, or null for anywhere else (blank page, another field).
+function findCompactArea(target) {
+    return target.closest?.('.notes-compact') ?? null;
+}
+
+// The maths builder belongs to the box that opened it, so presses and focus inside it change nothing.
+// When it closes, focus goes back to that box's text, which keeps the box active.
+function isInMathsBuilder(target) {
+    return Boolean(mathsDialog?.dialog.contains(target));
+}
+
+// One set of listeners for the whole page, set up the first time a compact box is made.
+// Capture (the true) means they hear every press and focus first, even where another listener stops the event.
+function trackCompactAreas() {
+    if (isTrackingCompactAreas) {
+        return;
+    }
+
+    isTrackingCompactAreas = true;
+
+    // Only remembers where the press started. Nothing on the page changes yet.
+    document.addEventListener('pointerdown', (event) => {
+        if (isInMathsBuilder(event.target)) {
+            return;
+        }
+
+        isPressing = true;
+        pressedCompactArea = findCompactArea(event.target);
+    }, true);
+
+    // The press has ended. The click comes straight after pointerup, in the same turn of the browser's work,
+    // so setTimeout(…, 0) runs after it: the button gets its click before the toolbars change.
+    // pointercancel is a press the browser took over (a touch that became a scroll), which also ends it.
+    function endPress() {
+        if (!isPressing) {
+            return;
+        }
+
+        isPressing = false;
+        const area = pressedCompactArea;
+        pressedCompactArea = null;
+        setTimeout(() => setActiveCompactArea(area), 0);
+    }
+
+    document.addEventListener('pointerup', endPress, true);
+    document.addEventListener('pointercancel', endPress, true);
+
+    // Tabbing moves the active box at once, because nothing is being pressed.
+    // During a press, the pressed button takes focus on pointerdown, so focus is left to the press's own rule.
+    document.addEventListener('focusin', (event) => {
+        if (isPressing || isInMathsBuilder(event.target)) {
+            return;
+        }
+
+        setActiveCompactArea(findCompactArea(event.target));
+    }, true);
+}
+
 function readPreviewHidden() {
     try {
         return localStorage.getItem(PREVIEW_HIDDEN_KEY) === 'true';
@@ -731,11 +821,18 @@ function savePreviewHidden(isHidden) {
 // Builds the toolbar, the paste note and the preview for one notes box. The caller places them on the page.
 // Returns { toolbar, pasteNote, preview, refreshPreview }: refreshPreview is for when the box's text is changed by code
 // (for example, after a save), which doesn't fire an input event.
-function createNotesEditor(textarea) {
+// The box must have an id, because the toolbar and the preview point at it.
+//
+// isCompact is for the small boxes of a quiz (the question, each option, the explanation): no heading or list
+// buttons, no Hide preview button, and a slim preview that only shows when the text holds maths, bold or italic.
+// A compact editor also returns `area`: the box with its toolbar under it, its paste note and its preview, ready to
+// place. The toolbar goes under the box so that Tab from the box reaches it. It shows only while the area is active.
+// name says which box this is ("the question", "option B"), so a screen reader can tell several toolbars apart.
+function createNotesEditor(textarea, { isCompact = false, name = 'the notes' } = {}) {
     const toolbar = document.createElement('div');
     toolbar.className = 'notes-toolbar';
     toolbar.setAttribute('role', 'toolbar');
-    toolbar.setAttribute('aria-label', 'Formatting');
+    toolbar.setAttribute('aria-label', `Formatting for ${name}`);
     toolbar.setAttribute('aria-controls', textarea.id);
 
     const textGroup = document.createElement('div');
@@ -745,6 +842,10 @@ function createNotesEditor(textarea) {
     mathsGroup.className = 'notes-tool-group';
 
     NOTES_ACTIONS.forEach((action) => {
+        if (isCompact && action.isBlock) {
+            return;
+        }
+
         const label = action.shortcut ? `${action.label} (Ctrl + ${action.shortcut.toUpperCase()})` : action.label;
         const button = createToolbarButton(action.text, label);
 
@@ -760,11 +861,16 @@ function createNotesEditor(textarea) {
 
     mathsGroup.append(createSymbolsMenu(textarea));
 
-    // Shows or hides the preview. aria-expanded tells a screen reader whether the preview is showing.
-    const previewToggle = createToolbarButton('Hide preview', 'Hide preview');
-    previewToggle.classList.add('notes-preview-toggle');
+    toolbar.append(textGroup, mathsGroup);
 
-    toolbar.append(textGroup, mathsGroup, previewToggle);
+    // Shows or hides the preview. aria-expanded tells a screen reader whether the preview is showing.
+    // A compact box has none: its preview shows and hides itself (see refreshPreview).
+    const previewToggle = isCompact ? null : createToolbarButton('Hide preview', 'Hide preview');
+
+    if (previewToggle) {
+        previewToggle.classList.add('notes-preview-toggle');
+        toolbar.append(previewToggle);
+    }
 
     // Ctrl + B and Ctrl + I, like in a word processor (Cmd on a Mac).
     textarea.addEventListener('keydown', (event) => {
@@ -831,14 +937,16 @@ function createNotesEditor(textarea) {
     // ----- The preview -----
 
     const preview = document.createElement('section');
-    preview.className = 'notes-preview';
+    preview.className = isCompact ? 'notes-preview is-compact' : 'notes-preview';
     preview.id = `${textarea.id}-preview`;
-    preview.setAttribute('aria-label', 'Preview of the notes');
-    previewToggle.setAttribute('aria-controls', preview.id);
+    preview.setAttribute('aria-label', `Preview of ${name}`);
+    previewToggle?.setAttribute('aria-controls', preview.id);
 
     const previewLabel = document.createElement('p');
     previewLabel.className = 'notes-preview-label';
-    previewLabel.textContent = 'Preview: what students will see. Click any maths to edit it.';
+    previewLabel.textContent = isCompact
+        ? 'Preview. Click maths to edit it.'
+        : 'Preview: what students will see. Click any maths to edit it.';
 
     const previewBody = document.createElement('div');
     previewBody.className = 'notes-preview-body';
@@ -846,6 +954,15 @@ function createNotesEditor(textarea) {
     preview.append(previewLabel, previewBody);
 
     function refreshPreview() {
+        // A compact preview is only worth its room when the text holds a mark. Plain words are hidden, empty included.
+        if (isCompact) {
+            preview.hidden = !COMPACT_PREVIEW_MARKS.test(textarea.value);
+
+            if (preview.hidden) {
+                return;
+            }
+        }
+
         if (textarea.value.trim() === '') {
             const empty = document.createElement('p');
             empty.className = 'notes-preview-empty';
@@ -918,16 +1035,27 @@ function createNotesEditor(textarea) {
     });
 
     // The preview waits until typing pauses, so a long lesson isn't redrawn on every key press.
-    // A hidden preview isn't redrawn at all. It's brought up to date when it's shown again.
+    // A preview the teacher hid isn't redrawn at all. It's brought up to date when it's shown again.
+    // A compact preview is always checked, because typing a $ is what makes it appear.
     let previewTimer = null;
 
     textarea.addEventListener('input', () => {
         clearTimeout(previewTimer);
 
-        if (!preview.hidden) {
+        if (isCompact || !preview.hidden) {
             previewTimer = setTimeout(refreshPreview, PREVIEW_DELAY_MS);
         }
     });
+
+    if (isCompact) {
+        const area = document.createElement('div');
+        area.className = 'notes-compact';
+        area.append(textarea, toolbar, pasteNote, preview);
+
+        trackCompactAreas();
+        refreshPreview();
+        return { area, toolbar, pasteNote, preview, refreshPreview };
+    }
 
     function setPreviewHidden(isHidden) {
         preview.hidden = isHidden;
