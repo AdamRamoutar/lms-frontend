@@ -722,7 +722,8 @@ main.course {
 }
 
 /* accent-color makes the browser's own progress bar use the theme's colour. */
-.course-progress progress {
+.course-progress progress,
+.lesson-quiz-bar {
     display: block;
     width: 100%;
     height: 0.5rem;
@@ -1072,6 +1073,303 @@ main.course {
     margin: var(--space-xs) 0 0;
     color: var(--color-text-muted);
     font-size: 0.875rem;
+}
+
+/* ---------- Study page: quiz ---------- */
+
+/* The quiz keeps the notes' readable width. Its screens space their own parts with a grid gap. */
+.lesson-quiz {
+    max-width: 65ch;
+}
+
+.lesson-quiz-screen {
+    display: grid;
+    gap: var(--space-md);
+}
+
+.lesson-quiz-screen p,
+.lesson-quiz-screen h3,
+.lesson-quiz-screen h4 {
+    margin: 0;
+}
+
+/* Notices like "That question was removed". An empty one takes no room. */
+.lesson-quiz-notice {
+    margin: 0 0 var(--space-md);
+    padding: var(--space-sm) var(--space-md);
+    border-radius: var(--radius);
+    background: var(--tone-amber-bg);
+    color: var(--tone-amber-fg);
+}
+
+.lesson-quiz-notice:empty {
+    display: none;
+}
+
+.lesson-quiz-heading {
+    font-size: 1.125rem;
+}
+
+/* Headings get focus from the page, not from a click, so they show no outline. */
+.lesson-quiz-heading:focus {
+    outline: none;
+}
+
+.lesson-quiz-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+}
+
+/* The quiz text's own last paragraph shouldn't add space under it: the grid gap already does. */
+.lesson-quiz-screen .notes-formatted > :last-child {
+    margin-bottom: 0;
+}
+
+.lesson-quiz-form {
+    display: grid;
+    gap: var(--space-md);
+}
+
+/* ----- The options ----- */
+
+.lesson-quiz-options {
+    display: grid;
+    gap: var(--space-sm);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+/* The whole row is the label, so a tap anywhere on it chooses the option. At least 44px high, for fingers. */
+.lesson-quiz-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm);
+    min-height: 2.75rem;
+    margin: 0;
+    padding: var(--space-sm) var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    font-weight: 400;
+    cursor: pointer;
+}
+
+.lesson-quiz-option:hover {
+    border-color: var(--color-primary);
+}
+
+/* The shared input rule makes every input a full-width box, which a radio button mustn't be. */
+.lesson-quiz-option input[type="radio"] {
+    display: inline-block;
+    width: auto;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--color-primary);
+}
+
+/* The chosen option, and the one with keyboard focus, read from the radio button inside. */
+.lesson-quiz-option:has(input:checked) {
+    border-color: var(--color-primary);
+    background: var(--tone-blue-bg);
+    color: var(--tone-blue-fg);
+}
+
+.lesson-quiz-option:focus-within {
+    box-shadow: 0 0 0 3px var(--color-glow);
+}
+
+.lesson-quiz-letter {
+    font-weight: 700;
+}
+
+/* The text takes the room that's left and wraps. Wide maths scrolls sideways inside it rather than the page.
+   overflow-y is set to hidden on purpose: with only overflow-x set, the browser makes overflow-y auto too, and a KaTeX
+   fraction (taller than the line) then gets vertical scroll arrows on Windows. The padding gives fractions room, so
+   hiding the vertical overflow doesn't clip their tops and bottoms. */
+.lesson-quiz-option-text {
+    flex: 1 1 12rem;
+    min-width: 0;
+    padding-block: 0.25em;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overflow-wrap: anywhere;
+}
+
+/* After checking, the options can't be changed, so they stop looking pressable. */
+.lesson-quiz-option:has(input:disabled) {
+    cursor: default;
+}
+
+.lesson-quiz-option:has(input:disabled):hover {
+    border-color: var(--color-border);
+}
+
+/* Right and wrong show in the border and in words ("✓ Right answer"), never by colour alone.
+   They start with .lesson-quiz-options so they win over the chosen and disabled rules above, which are more specific
+   than a single class because of :has(). */
+.lesson-quiz-options .lesson-quiz-option.is-right,
+.lesson-quiz-options .lesson-quiz-option.is-right:hover {
+    border: 2px solid var(--color-success);
+    background: var(--tone-green-bg);
+    color: var(--tone-green-fg);
+}
+
+.lesson-quiz-options .lesson-quiz-option.is-wrong,
+.lesson-quiz-options .lesson-quiz-option.is-wrong:hover {
+    border: 2px solid var(--color-danger);
+    background: var(--color-surface);
+    color: var(--color-text);
+}
+
+.lesson-quiz-mark {
+    margin-left: auto;
+    font-size: 0.875rem;
+    font-weight: 700;
+}
+
+.lesson-quiz-options .lesson-quiz-option.is-wrong .lesson-quiz-mark {
+    color: var(--color-danger);
+}
+
+/* ----- Short answers ----- */
+
+.lesson-quiz-field {
+    margin-bottom: 0;
+}
+
+/* 16px stops iPhones zooming in when the box is tapped. */
+.lesson-quiz-field input {
+    max-width: 20rem;
+    font-size: 1rem;
+}
+
+.lesson-quiz-problem {
+    margin: 0;
+    color: var(--color-danger);
+    font-weight: 600;
+}
+
+.lesson-quiz-problem:empty {
+    display: none;
+}
+
+/* ----- After checking ----- */
+
+.lesson-quiz-feedback {
+    display: grid;
+    gap: var(--space-sm);
+}
+
+.lesson-quiz-feedback:empty {
+    display: none;
+}
+
+.lesson-quiz-feedback.is-right,
+.lesson-quiz-feedback.is-wrong {
+    padding: var(--space-md);
+    border-left: 4px solid var(--color-success);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+}
+
+.lesson-quiz-feedback.is-wrong {
+    border-left-color: var(--color-danger);
+}
+
+.lesson-quiz-verdict {
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
+.lesson-quiz-part-label {
+    color: var(--color-text-muted);
+    font-size: 0.875rem;
+    font-weight: 700;
+}
+
+/* Each accepted answer in its own chip, exactly as a student would type it. */
+.lesson-quiz-answers ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin: var(--space-xs) 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lesson-quiz-answers li {
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+    overflow-wrap: anywhere;
+}
+
+.lesson-quiz-explanation {
+    display: grid;
+    gap: var(--space-xs);
+}
+
+/* ----- The score ----- */
+
+.lesson-quiz-score {
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+.lesson-quiz-review {
+    display: grid;
+    gap: var(--space-md);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lesson-quiz-review-item {
+    display: grid;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+}
+
+.lesson-quiz-review-item p {
+    margin: 0;
+}
+
+/* The right option's text can hold maths too, so on a phone it scrolls sideways inside its line, like an option,
+   instead of sticking out of the box. Sideways only, with room for fractions, for the reason given above. */
+.lesson-quiz-review-item .lesson-quiz-right-answer {
+    padding-block: 0.25em;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+/* The Start over question, in place of the buttons. */
+.lesson-quiz-confirm {
+    display: grid;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+}
+
+/* On a phone, the quiz's buttons fill the width, so they're easy to tap. */
+@media (max-width: 48rem) {
+    .lesson-quiz-actions .button {
+        flex: 1 1 100%;
+        text-align: center;
+    }
+
+    .lesson-quiz-field input {
+        max-width: none;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

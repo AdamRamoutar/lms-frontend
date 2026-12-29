@@ -372,3 +372,31 @@ function formatNotes(noteText) {
     closeParagraph();
     return container;
 }
+
+// A short piece of text (a quiz option) as one inline element, for places that only allow inline content, such as
+// a <label>. formatNotes gives a div of paragraphs, which a label can't hold. Here bold, italic and $maths$ work as
+// in the notes, line breaks are kept, and a line that is only $$ ... $$ is drawn as maths in the line. Headings and
+// lists stay as the text that was typed, which is fine for options.
+function formatInlineNotes(text) {
+    const container = document.createElement('span');
+    container.className = 'notes-formatted is-inline';
+
+    const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+
+    lines.forEach((line, index) => {
+        if (index > 0) {
+            container.append(document.createElement('br'));
+        }
+
+        const trimmed = line.trim();
+
+        if (trimmed.length > 4 && trimmed.startsWith('$$') && trimmed.endsWith('$$')) {
+            container.append(createMaths(trimmed.slice(2, -2).trim(), false));
+            return;
+        }
+
+        appendInline(container, line);
+    });
+
+    return container;
+}

@@ -28,6 +28,14 @@ const OPTION_LETTERS = 'ABCDEF';
 
 const QUIZ_KIND_NAMES = { choice: 'Multiple choice', short: 'Short answer' };
 
+// How a short answer is marked, in plain words. The question form's hint and the import help both show it, so it's
+// written once here. It follows the server's marking (normaliseAnswerText and parseAnswerNumber in server.js), and
+// accepted answers are compared with what a student types, so they're never maths (the server refuses it).
+const QUIZ_SHORT_ANSWER_HELP = 'Write each accepted answer the way a student would type it, for example 1/2, not $\\frac{1}{2}$. '
+    + 'Marking ignores capitals, extra spaces, spaces around + − × ÷ = /, a $ in front of a number, '
+    + 'and how a number is written (0.5, .5 and 1/2 all match). Nothing else is ignored: 5cm and 5 cm are different, '
+    + 'and 0.333 doesn\'t match 1/3. If one of those should count, add it as another accepted answer.';
+
 // The part of the address for each kind of item in the tree, as in /admin/modules/3 or /admin/lessons/12.
 const ROUTE_SEGMENTS = { module: 'modules', topic: 'topics', lesson: 'lessons' };
 
@@ -2256,8 +2264,7 @@ function createQuestionForm(question, title) {
     answersLegend.textContent = 'Accepted answers';
 
     const answersHint = document.createElement('small');
-    answersHint.textContent = 'One answer in each box. Marking ignores capitals and extra spaces, and numbers count as numbers: '
-        + 'if 0.5 is accepted, .5 and 1/2 are right too. You can use $maths$.';
+    answersHint.textContent = `One answer in each box. ${QUIZ_SHORT_ANSWER_HELP}`;
 
     const answersList = document.createElement('div');
     answersList.className = 'quiz-answer-rows';
@@ -2519,8 +2526,9 @@ function createImportHelp() {
         'Leave a blank line between questions, and start each one with Q:. A question can carry on over several lines.',
         'Multiple choice: one line per option, starting A) to F). Put * before the right one, as in *B).',
         'Short answer: one Answer: line. To accept several answers, put | with a space on each side between them, as in Answer: 0.5 | 1/2.',
+        QUIZ_SHORT_ANSWER_HELP,
         'Explain: is optional. Students see it after they answer.',
-        'Maths, bold and italic work as in the notes: $\\frac{1}{2}$, **bold**, *italic*.'
+        'In the question, the options and the explanation, maths, bold and italic work as in the notes: $\\frac{1}{2}$, **bold**, *italic*.'
     ].forEach((text) => {
         const item = document.createElement('li');
         item.textContent = text;
